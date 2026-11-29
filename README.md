@@ -1,4 +1,20 @@
-This is a current work-in-process project for the summer of 2026, in which using dynamical systems, Euler and RK4 Integration; the mathematics of feedback control systems - including dynamical systems, oscillators, transfer functions, etc - are simulated numerically using an Object-Oriented design language in C++ and visually displayed using Python/matplotlib.
+# Computational Systems and EM Toolkit
+
+This is a current work-in-process project that was started in the summer of 2026, in which using dynamical systems, Euler and RK4 Integration; the mathematics of feedback control systems - including dynamical systems, oscillators, transfer functions, etc - are simulated numerically using an Object-Oriented design language in C++ and visually displayed using Python/matplotlib.
+
+## Repository
+This repository spans across various directories that serve different functions. Here's how this repository is organized
+```text
+Computational_Systems_and_EM/
+├── cpp/                        # Mathematical and numerical computation
+├── python/                     # Data processing and visualization
+├── configs/                    # Configuration files and examples
+├── output/                     # Computational results and figures
+├── report/                     # Mathematical and technical report
+├── .gitignore
+├── AGENTS.md
+└── README.md
+```
 
 # What is a Control System?
 On a high level, a **control system** is an arrangement of physical parts, that command or regulate each other or other systems, whether its directly, or otherwise. Within engineering and other applied sciences, control systems are those systems whose main job is to regulate or command itself whether its actively or dynamically.
