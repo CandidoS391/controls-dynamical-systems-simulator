@@ -1,0 +1,212 @@
+# C++ Computational Engine
+
+The C++ directory implements the numerical and engineering models of the
+Computational Systems and EM Toolkit. It provides time-domain simulation,
+transfer-function algebra, feedback analysis, and Nyquist analysis and design.
+Example drivers export numerical results as CSV for Python visualization.
+See the [root README](../README.md) for the broader mathematical background.
+
+## Directory structure
+
+```text
+cpp/
+├── include/       # Class declarations and header-only interfaces/data types (.h)
+├── src/           # Implementations and example drivers (.cc)
+│   └── main.cc    # Simulation/export routines and executable entry point
+├── Makefile       # Builds the simulation executable
+└── README.md
+```
+
+The generated executable is `cpp/simulation`. Shared output data lives in
+[`../output/`](../output/), and visualization scripts live in
+[`../python/plotting/`](../python/plotting/). The Makefile builds one executable;
+it does not currently produce a separate library or automated test target.
+
+## Implemented components
+
+### State, signals, and physical models
+
+| Component | Responsibility |
+| --- | --- |
+| `StateVector` | Stores a dynamic vector of doubles, with element access, addition, scalar multiplication, and stream output. |
+| `DynamicalSystem` | Abstract interface for evaluating a state derivative at a specified state and time. |
+| `FirstOrderDecay` | Models scalar exponential decay. |
+| `HarmonicOscillator` | Models an ideal undamped oscillator using position and velocity. |
+| `DampedOscillator` | Adds velocity-proportional damping to the oscillator. |
+| `ForcedOscillator` | Adds an external `InputSignal` to the damped oscillator. |
+| `RLCCircuit` | Models a driven series resistor–inductor–capacitor circuit using charge and current. |
+| `InputSignal` | Abstract time-dependent scalar input interface. |
+| `ConstantSignal`, `StepSignal`, `RampSignal`, `SineSignal` | Supply constant, delayed-step, delayed-ramp, and sinusoidal inputs. |
+| `ImpulseSignal` | Supplies a finite rectangular pulse over a specified time interval, rather than an ideal Dirac impulse. |
+
+The physical models implement these equations:
+
+| Model | Governing equation | State |
+| --- | --- | --- |
+| First-order decay | $\dot{x}=-kx$ | $[x]$ |
+| Harmonic oscillator | $\ddot{x}+\omega^2x=0$ | $[x,v]$ |
+| Damped oscillator | $\ddot{x}+c\dot{x}+kx=0$ | $[x,v]$ |
+| Forced oscillator | $\ddot{x}+c\dot{x}+kx=u(t)$ | $[x,v]$ |
+| Series RLC circuit | $L\ddot{q}+R\dot{q}+q/C=V(t)$ | $[q,i]$ |
+
+The mechanical oscillator coefficients use a unit-mass or mass-normalized
+formulation. In the circuit model, $i=\dot{q}$, and the input represents voltage.
+The circuit is the implemented electrical simulation; this directory does not
+currently contain a general electromagnetic field solver.
+
+### Numerical integration and response measurements
+
+`EulerIntegration` implements explicit Euler stepping for
+$\dot{\mathbf{y}}=f(\mathbf{y},t)$:
+
+$$
+\mathbf{y}_{n+1}=\mathbf{y}_n+\Delta t\,f(\mathbf{y}_n,t_n).
+$$
+
+`RK4Integration` implements classical fourth-order Runge–Kutta, combining four
+derivative evaluations with weights $1,2,2,1$. Both classes return a new state for
+one fixed step; the caller owns the time loop, step size, and initial conditions.
+There is no adaptive step-size controller or shared abstract integrator class.
+
+`PerformanceAnalysis` consumes time and response samples to estimate overshoot,
+percent overshoot, delay time, 10–90% rise time, and settling time within a
+specified percentage band. It treats the final response sample as the steady-state
+value, so the supplied trajectory must be long enough for that approximation to
+be meaningful.
+
+### Transfer functions and feedback systems
+
+`TransferFunction` represents $G(s)=N(s)/D(s)$ using real polynomial coefficients
+in descending powers of $s$. For example, `{1, 6, 11, 6}` represents
+$s^3+6s^2+11s+6$. Its implemented capabilities include:
+
+- Real and complex evaluation; pole and zero calculation using analytical
+  linear/quadratic roots and a Durand–Kerner iteration for higher degrees.
+- Series and parallel composition, unity negative feedback, subtraction, and
+  division of transfer functions.
+- Properness classification, pole-based stability classification, system type
+  from poles at the origin, and limits used in error-constant calculations.
+- Partial-fraction expansion for strictly proper transfer functions, supporting
+  simple poles and double real poles. Repeated complex poles and multiplicities
+  greater than two are unsupported.
+
+`FeedbackSystem` composes forward-path $G(s)$, feedback-path $H(s)$, and desired
+transfer functions. It calculates the loop transfer function $GH$, the negative
+feedback response
+
+$$
+T(s)=\frac{G(s)}{1+G(s)H(s)},
+$$
+
+and the difference between desired and actual responses. It also implements
+step, ramp, and parabolic error-constant calculations and forward/feedback
+sensitivity transfer functions. `ErrorConstantType` identifies the input category.
+
+`SensitivityAnalysis` constructs the nominal transfer function and normalized
+parameter sensitivity for the specific parameterization
+$T(s,k)=(A_1+kA_2)/(A_3+kA_4)$, where the $A_i$ are polynomials in $s$.
+`FeedbackSystem` combines these parameter sensitivities with path sensitivities.
+
+`RouthTable` constructs a Routh–Hurwitz table from characteristic polynomial
+coefficients. It handles zero rows through an auxiliary-polynomial derivative
+and near-zero pivots through a small positive replacement. `StabilityStatus`
+provides stable, marginally stable, and unstable classifications for this class
+and `TransferFunction`.
+
+`SignalFlowGraph` represents named nodes and transfer-function branches. It uses
+depth-first searches to find forward paths and loops, then combines their gains
+using a Mason-style calculation. `Branch`, `Path`, and `Loop` are supporting data
+structures. The determinant calculation includes individual loops and pairs of
+non-touching loops, but not products of three or more non-touching loops. Loop
+deduplication compares node sets, so distinct loops through the same nodes are
+not distinguished.
+
+### Frequency-domain analysis and design
+
+- `FrequencyResponse` evaluates $G(j\omega)$ over supplied nonnegative angular
+  frequencies, storing complex responses, linear magnitudes, and phases in
+  radians. It also generates linearly spaced frequency sweeps.
+- `NyquistAnalysis` generates a finite right-half-plane contour, optionally
+  indented around the origin, and maps it through a transfer function. It counts
+  clockwise encirclements of $-1$, counts open-loop right-half-plane poles, and
+  applies $Z=N+P$. Separate frequency sweeps estimate gain/phase crossovers by
+  interpolation and calculate linear gain margin and phase margin in degrees.
+- `NyquistDesign` samples the unity-feedback resonant peak
+  $\lvert KG(j\omega)/(1+KG(j\omega))\rvert$ and searches for a requested peak
+  using gain bisection. It also evaluates lead, lag, and combined lead-lag
+  compensated plant responses. A first-order compensator is
+  $K(s+z)/(s+p)$: lead requires $p>z>0$, while lag requires $z>p>0$.
+  The combined method multiplies both factors with a single gain.
+
+These are numerical estimates over finite contours or frequency ranges. Results
+depend on sampling and tolerances; crossover searches report the first detected
+crossing and throw when none is found. The resonant-peak gain search assumes an
+increasing peak over the selected gain bracket. The higher-degree root iterator
+returns its final estimates even if its iteration limit is reached.
+
+## Component relationships
+
+For a time-domain simulation, the driver creates an initial `StateVector`, a
+concrete `DynamicalSystem`, and an integrator. Each integration step calls the
+model's virtual `Derivative()` method and returns the next state. Forced models
+evaluate `InputSignal::Value(time)` during derivative calculations. They hold
+non-owning references to signals, which must outlive the models. The driver
+advances time and writes samples; `PerformanceAnalysis` can consume sampled
+response vectors separately.
+
+The control-analysis path centers on `TransferFunction`: feedback systems and
+signal-flow graphs compose transfer functions, sensitivity analysis produces
+them, and frequency/Nyquist classes evaluate them. `RouthTable` instead takes
+polynomial coefficients directly. There is no automatic conversion between the
+physical `DynamicalSystem` models and transfer functions.
+
+## Compilation and execution
+
+Requirements are Make and a C++17 compiler. The Makefile defaults to `g++` and
+uses `-Wall -Werror -std=c++17 -Iinclude`; C++ compilation uses only the standard
+library. From the repository root:
+
+```sh
+cd cpp
+make
+./simulation
+```
+
+Alternatively, `make run` builds and executes from `cpp/`. `make clean` removes
+the `simulation` executable. A compiler can be selected with `make CXX=clang++`.
+Header files are not listed as build prerequisites; after header changes, use
+`make clean` followed by `make` to ensure a rebuild.
+
+The current `main()` calls only `ExportLagLeadNyquistDesign()`. It exports the
+original plant $10/(s^3+6s^2+11s+6)$ and three lead-lag designs over 10,000
+logarithmically spaced frequencies from $10^{-4}$ to $100$ rad/s. Other simulation
+and export routines exist in `src/main.cc` but are not invoked automatically.
+There is no command-line scenario selector or configuration-file loader in the
+current entry point; selecting a different example requires changing the driver.
+
+## Data export and visualization
+
+Drivers use `std::ofstream` to write CSV headers and numerical samples. Existing
+export routines cover time histories, pole/zero coordinates, frequency responses,
+Nyquist contour mappings and margins, and lead/lag/lead-lag design comparisons.
+Complex values are exported as separate real and imaginary columns. Frequency
+columns represent angular frequency; the general frequency-response CSV stores
+phase in radians, while the Nyquist metrics CSV stores phase margin in degrees.
+
+The active exporter writes `../output/nyquist_lag_lead_design.csv` relative to the
+process working directory, replacing an existing file with that name. Run the
+executable from `cpp/` so this resolves to the repository's `output/` directory,
+which must already exist. Exporters do not create directories. Older decay and
+harmonic-oscillator drivers instead use `output/...`, so their paths need to be
+considered when selecting those examples.
+
+Python plotting is a separate step. For example, from the repository root, with
+the plotting script's Python dependencies available:
+
+```sh
+python3 python/plotting/nyquist_lag_lead_design_plot.py
+```
+
+This script reads the lead-lag CSV and saves
+`output/nyquist_lag_lead_design.png`. C++ execution does not launch Python or
+generate plots itself.
