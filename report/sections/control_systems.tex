@@ -1,0 +1,94 @@
+\section{What Is a Control System?}
+\label{sec:control-systems}
+
+A control system is an arrangement of interacting components that acts on a
+process to achieve a specified objective. The objective may be to maintain a
+quantity near a desired value, follow a changing command, or influence the
+response to external influences. Control concerns both the physical process
+and the means by which its behaviour is directed. Feedback is a central concept,
+but a control system need not use measurements of its output to determine its
+action. This distinction motivates the open-loop and closed-loop architectures
+introduced below. A general treatment of these architectures and their
+engineering context is given by \citet{astrom2021feedback}.
+
+\subsection{Signals and physical components}
+
+The \emph{plant} is the process or physical system to be controlled, such as a
+motor, a heated enclosure, or an electrical circuit. Its \emph{output} is a
+quantity of interest, denoted here by $y(t)$, where $t$ represents time.
+The \emph{reference input} $r(t)$ expresses the desired value or trajectory of
+that quantity. A reference may be constant, as in temperature regulation, or
+time dependent, as in a commanded motion.
+
+The \emph{controller} determines a control action $u(t)$ from the information
+available to it. An actuator converts a controller command into a physical
+influence on the plant, such as applied torque, voltage, or heat input.
+The distinction between command and plant input depends on the chosen model
+boundary: an actuator may be modelled separately or included in the plant.
+Here, $u(t)$ denotes the input applied to the plant. Thus, a reference input and
+a plant input have different roles, even though both may be described
+informally as inputs to a system.
+
+A \emph{disturbance} $d(t)$ is an influence that affects the process but is not
+the intended control action. Examples include a load change on a motor or heat
+loss caused by a change in ambient conditions. A sensor supplies a measurement
+$y_m(t)$ of the output. The measured quantity may differ from $y(t)$ because of
+sensor characteristics or measurement noise. A disturbance acting on the plant
+and noise affecting a measurement should therefore be distinguished.
+
+\subsection{Open-loop control}
+
+In an open-loop arrangement, the control action is determined without using
+feedback from the controlled output. A programmed sequence or a prescribed
+input can therefore drive the plant without measuring whether the objective
+has been achieved. A heater operated at a fixed setting for a specified duration
+is an illustrative example: the applied action follows the setting and timer,
+rather than the measured temperature.
+
+Open-loop operation can be useful when the relation between the applied input
+and the required outcome is sufficiently predictable. However, an unexpected
+change in the plant or a disturbance does not produce an output-based correction
+within that arrangement. The distinction concerns how the action is determined,
+not whether the physical plant has internal dynamics or internal interactions.
+
+\subsection{Closed-loop control and feedback}
+
+In a closed-loop arrangement, information about the output is returned to the
+decision process and influences the control action. This return of information
+is called \emph{feedback}. For a tracking objective, a common comparison signal
+is the error
+\begin{equation}
+  e(t) = r(t) - y_m(t),
+  \label{eq:tracking-error}
+\end{equation}
+where the reference and measured output must be expressed in compatible units.
+The controller uses the available information to adjust the plant input.
+Equation~\eqref{eq:tracking-error} defines a comparison signal; it does not specify
+a particular control law.
+
+Negative feedback uses the returned measurement with a subtractive comparison,
+as in \eqref{eq:tracking-error}, with the intention of reducing deviations from
+the reference. Positive feedback uses a reinforcing connection instead.
+Feedback provides a mechanism for responding to observed deviations, but the
+presence of feedback alone does not guarantee that a desired response will be
+obtained. Sensor quality, actuator limits, and the dynamics of the interconnected
+components remain relevant. Establishing the behaviour of a particular feedback
+system requires analysis beyond the introductory terminology used here.
+
+\subsection{Engineering applications}
+
+Temperature regulation illustrates the roles of a reference setting, a measured
+temperature, and an adjustable heat input. Vehicle cruise control compares a
+desired speed with a measured speed and adjusts propulsion as road conditions
+change. In motor positioning, a commanded position is compared with a measured
+position to determine an actuator command. Electrical power regulation similarly
+uses measured electrical quantities to adjust the operation of a power stage.
+These examples illustrate control-system concepts; they are not claims that
+complete implementations of these applications are included in the toolkit.
+
+The toolkit's oscillators and RLC model provide physical examples on which
+input--output behaviour can be studied computationally. Its feedback components
+provide mathematical representations of interconnections. Together, these
+examples motivate the later development of models and analysis methods while
+keeping the distinction between a physical process, its mathematical
+description, and a numerical approximation explicit.

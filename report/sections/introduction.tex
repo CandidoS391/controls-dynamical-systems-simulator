@@ -1,0 +1,52 @@
+\section{Introduction}
+\label{sec:introduction}
+
+Engineering analysis connects physical observations with mathematical models
+that can be used to explain and predict system behaviour. Mechanical motion,
+electrical circuits, and regulated processes provide familiar examples in which
+quantities evolve over time and respond to external inputs. Analytical methods
+remain essential for interpreting these models, but explicit solutions are not
+always convenient to obtain or compare. Numerical computation provides a means
+of approximating model responses and investigating how they depend on initial
+conditions, parameters, and applied inputs. Such approximations must be
+interpreted in relation to the assumptions of the model and the resolution of
+the numerical method.
+
+The Computational Systems and EM Toolkit is developed as an educational
+computational framework linking mathematical models, numerical algorithms,
+and engineering interpretation. Its purpose is to make the progression from a
+governing model to a computed response explicit and inspectable. The project
+therefore supports both the study of individual dynamical systems and the
+analysis of interconnected control-system models. The objectives are to provide
+reusable computational components, maintain a clear correspondence between
+mathematical quantities and their software representations, and produce data
+that can be examined through visualisation.
+
+The current emphasis is on control systems and numerical simulation. The
+implemented physical examples include first-order decay, harmonic and damped
+oscillators, externally forced motion, and a driven series
+resistor--inductor--capacitor circuit. Time-domain trajectories are approximated
+using explicit Euler and classical fourth-order Runge--Kutta integration.
+The control-analysis components include rational transfer-function operations,
+feedback interconnections, parameter sensitivity, sampled response measurements,
+and frequency-domain analysis and compensation. These capabilities describe
+the present implementation; they do not constitute experimental validation of
+physical equipment or a claim that every numerical case is supported.
+
+The software separates mathematical computation from presentation. C++ defines
+the models and performs the principal numerical calculations, while Python
+reads exported datasets and produces figures. CSV files provide the interface
+between these stages, allowing a computed response to be inspected independently
+of its graphical representation. This organisation also permits a single
+dataset to support more than one view, such as a time history and a phase
+portrait. The executable currently selects a lead-lag comparison exporter;
+other examples are implemented as separately selectable driver routines.
+
+The scope of this report is grounded in that existing computational framework.
+The electrical component is presently a lumped circuit model, rather than a
+spatial electromagnetic field simulation. Broader electromagnetic applications
+and additional numerical models are possible extensions, not completed
+capabilities. The present draft establishes the motivation and terminology for
+the report. \Cref{sec:control-systems} introduces control systems at a conceptual
+level; detailed derivations, algorithm assessments, and computational results
+are reserved for subsequent work.

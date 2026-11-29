@@ -1,0 +1,68 @@
+\documentclass[11pt,letterpaper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs,tabularx}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{microtype}
+\usepackage[hidelinks]{hyperref}
+\usepackage[nameinlink,noabbrev]{cleveref}
+
+\graphicspath{{figures/}}
+\numberwithin{equation}{section}
+\lstset{
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue!60!black},
+  commentstyle=\color{green!40!black},
+  numbers=left,
+  numberstyle=\tiny,
+  breaklines=true,
+  keepspaces=true,
+  showstringspaces=false,
+  frame=single,
+  captionpos=b
+}
+\hypersetup{
+  pdftitle={Computational Systems and EM Toolkit: Control Systems and Numerical Simulation},
+  pdfsubject={Provisional technical report}
+}
+
+\title{Computational Systems and EM Toolkit\\[0.5em]
+  \large Control Systems and Numerical Simulation\\[0.5em]
+  \normalsize Provisional Technical Report}
+\author{} % Add approved author and institutional details when available.
+\date{}   % Keep draft builds independent of the compilation date.
+
+\begin{document}
+\hypersetup{pageanchor=false}
+\begin{titlepage}
+  \maketitle
+  \thispagestyle{empty}
+\end{titlepage}
+
+\pagenumbering{roman}
+\hypersetup{pageanchor=true}
+\tableofcontents
+\clearpage
+\pagenumbering{arabic}
+
+\input{sections/introduction}
+\clearpage
+\input{sections/control_systems}
+
+% Add future sections here using \input{sections/<name>}.
+% When supplementary material is ready, use \appendix followed by
+% \input{appendices/<name>}. No empty appendix is printed in this draft.
+
+\clearpage
+\phantomsection
+\addcontentsline{toc}{section}{References}
+\bibliographystyle{plainnat}
+\bibliography{references}
+\end{document}
