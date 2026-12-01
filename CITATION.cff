@@ -1,0 +1,47 @@
+# Software is the primary citation. The draft report is listed separately below.
+# Author identity is taken from the repository's Git history.
+# Add release metadata and persistent identifiers when they are assigned.
+cff-version: 1.2.0
+message: >-
+  If you use the toolkit's code, please cite the software using the metadata
+  below and identify the Git commit or release used. If you use the accompanying
+  technical exposition, also cite the provisional technical report listed under
+  references, identifying the revision consulted. The report is a work in
+  progress, not a published or peer-reviewed paper.
+type: software
+title: Computational Systems and EM Toolkit
+authors:
+  - family-names: Seneriches
+    given-names: Candido Manuel
+    name-suffix: IV
+    alias: CandidoS391
+repository-code: https://github.com/CandidoS391/controls-dynamical-systems-simulator
+url: https://github.com/CandidoS391/controls-dynamical-systems-simulator
+abstract: >-
+  A computational mathematics and engineering toolkit implementing numerical
+  simulation and control-system analysis in C++, with Python visualization.
+  Current applications include dynamical systems, oscillators, a series RLC
+  circuit, transfer-function analysis, and Nyquist analysis and compensation.
+keywords:
+  - computational mathematics
+  - control systems
+  - numerical simulation
+  - dynamical systems
+  - Nyquist analysis
+  - C++
+  - Python
+references:
+  - type: report
+    title: >-
+      Computational Systems and EM Toolkit: Control Systems and Numerical
+      Simulation
+    authors:
+      - family-names: Seneriches
+        given-names: Candido Manuel
+        name-suffix: IV
+        alias: CandidoS391
+    url: https://github.com/CandidoS391/controls-dynamical-systems-simulator/tree/main/report
+    notes: >-
+      Provisional technical report in development. LaTeX source is maintained
+      in report/main.tex and report/sections/. Cite the source revision consulted;
+      publication details and a persistent identifier have not been assigned.

@@ -16,6 +16,36 @@ Computational_Systems_and_EM/
 └── README.md
 ```
 
+## How to Cite
+
+If you use this toolkit's code, please cite the software and identify the Git
+commit or release used. Citation metadata is provided in [CITATION.cff](CITATION.cff).
+
+> Seneriches, Candido Manuel, IV. *Computational Systems and EM Toolkit*
+> [Computer software]. https://github.com/CandidoS391/controls-dynamical-systems-simulator
+
+For BibTeX users:
+
+```bibtex
+@misc{seneriches_computational_toolkit,
+  author       = {Seneriches, IV, Candido Manuel},
+  title        = {Computational Systems and {EM} Toolkit},
+  howpublished = {Computer software},
+  url          = {https://github.com/CandidoS391/controls-dynamical-systems-simulator},
+  note         = {Specify the Git commit or release used}
+}
+```
+
+If you also use the accompanying mathematical exposition, cite the
+[technical report](report/) separately and identify the revision consulted:
+
+> Seneriches, Candido Manuel, IV. *Computational Systems and EM Toolkit: Control
+> Systems and Numerical Simulation*. Provisional technical report, in development.
+> https://github.com/CandidoS391/controls-dynamical-systems-simulator/tree/main/report
+
+The report is a work in progress, not a published or peer-reviewed paper.
+No DOI or formal release date has been assigned in the current citation metadata.
+
 # What is a Control System?
 On a high level, a **control system** is an arrangement of physical parts, that command or regulate each other or other systems, whether its directly, or otherwise. Within engineering and other applied sciences, control systems are those systems whose main job is to regulate or command itself whether its actively or dynamically.
 
