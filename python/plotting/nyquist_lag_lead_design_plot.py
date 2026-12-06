@@ -51,6 +51,104 @@ def find_nearest_frequency_index(frequencies, target_frequency):
     return min(range(len(frequencies)),
                key=lambda i: abs(frequencies[i] - target_frequency))
 
+def find_gain_crossover(frequencies, real_values, imaginary_values):
+    if not frequencies:
+        return None
+
+    for i in range(len(frequencies) - 1):
+        g_i = math.hypot(real_values[i], imaginary_values[i]) - 1
+        g_next = math.hypot(real_values[i + 1], imaginary_values[i + 1]) - 1
+
+        if g_i == 0:
+            return (i, i)
+
+        if g_i * g_next < 0:
+            return (i, i + 1)
+
+    last_index = len(frequencies) - 1
+
+    if math.hypot(real_values[last_index],
+                  imaginary_values[last_index]) == 1:
+        return (last_index, last_index)
+
+    return None
+
+def interpolate_gain_crossover(frequencies, real_values, imaginary_values):
+    crossover = find_gain_crossover(
+        frequencies, real_values, imaginary_values
+    )
+
+    if crossover is None:
+        return None
+
+    i, j = crossover
+
+    if i == j:
+        return frequencies[i], real_values[i], imaginary_values[i]
+
+    g_i = math.hypot(real_values[i], imaginary_values[i]) - 1
+    g_j = math.hypot(real_values[j], imaginary_values[j]) - 1
+
+    t = -g_i / (g_j - g_i)
+
+    omega_gc = frequencies[i] + t * (frequencies[j] - frequencies[i])
+    x_gc = real_values[i] + t * (real_values[j] - real_values[i])
+    y_gc = imaginary_values[i] + t * (
+        imaginary_values[j] - imaginary_values[i]
+    )
+
+    return omega_gc, x_gc, y_gc
+
+def calculate_phase_margin(x_gc, y_gc):
+    phase = math.degrees(math.atan2(y_gc, x_gc))
+
+    if phase > 0:
+        phase -= 360
+
+    return 180 + phase
+
+def plot_phase_margin_arc(x_gc, y_gc, phase_margin, radius=0.35):
+    phase = math.atan2(y_gc, x_gc)
+
+    if phase > 0:
+        phase -= 2 * math.pi
+
+    # Mark the gain crossover point
+    plt.scatter(x_gc, y_gc, color="tab:orange", zorder=5)
+
+    # Draw the radial line
+    plt.plot(
+        [0, x_gc],
+        [0, y_gc],
+        color="black",
+        linewidth=1.2
+    )
+
+    # Generate the phase margin arc
+    num_points = 100
+    angles = [
+        -math.pi + (phase + math.pi) * i / (num_points - 1)
+        for i in range(num_points)
+    ]
+
+    arc_real = [radius * math.cos(theta) for theta in angles]
+    arc_imaginary = [radius * math.sin(theta) for theta in angles]
+
+    plt.plot(
+        arc_real,
+        arc_imaginary,
+        color="black",
+        linestyle="--",
+        linewidth=1.2
+    )
+
+    # Annotate the phase margin
+    plt.text(
+        -0.65, -0.48,
+        rf"$PM = {phase_margin:.2f}^\circ$",
+        fontsize=11,
+        color="black"
+    )
 
 def add_contour_arrow(real_values, imaginary_values, start_idx, end_idx,
                       color):
@@ -86,6 +184,23 @@ def plot_lag_lead_design(
         add_contour_arrow(
             real_values, imaginary_values, start_idx, end_idx, color
         )
+
+    # Direct annotations for compensated loci
+    plt.text(1.6, -0.80, r"$GH_1$", color="tab:orange", fontsize=12)
+    plt.text(0.30, -0.25, r"$GH_2$", color="tab:green", fontsize=12)
+    plt.text(0.48, -0.49, r"$GH_3$", color="tab:red", fontsize=12)
+
+    crossover = interpolate_gain_crossover(
+        frequencies,
+        lag_lead_1_real,
+        lag_lead_1_imaginary
+    )
+
+    if crossover is not None:
+        omega_gc, x_gc, y_gc = crossover
+        phase_margin = calculate_phase_margin(x_gc, y_gc)
+
+        plot_phase_margin_arc(x_gc, y_gc, phase_margin)
 
     plot_unit_circle()
     plt.axhline(0, color="black", linewidth=0.8)
