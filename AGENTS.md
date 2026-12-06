@@ -108,3 +108,57 @@ After completing a task, summarize:
 2. Functionality implemented.
 3. Tests executed and their results.
 4. Remaining issues or limitations.
+
+## Git and Version Control
+- Inspect `git status` before making changes.
+- Respect existing staged and unstaged changes.
+- Do not revert, discard, or overwrite changes made by the author.
+- Stage only files relevant to the authorized task.
+- Review the Git diff before committing.
+- Verify that sensitive information and generated files are not being committed.
+- Do not commit or push without explicit authorization.
+- Do not force-push, rewrite commit history, or amend existing commits without authorization.
+- Do not modify Git author identities or global Git configuration.
+
+### Commit Messages
+
+Commit messages should be concise, descriptive, and written in the imperative mood.
+
+Examples:
+
+- `Implement Nyquist lag-lead compensation visualization`
+- `Updated Computational System technical report`
+- `Fixed CSV python loading data`
+- `Refactor transfer function class code`
+
+Avoid vague commit messages such as `Update files`, `Changes`, or `Fix stuff`.
+
+### Co-authorship and Attribution
+
+Co-authorship is valued and encouraged in this repository.
+
+- Preserve the repository author's identity as the primary Git author when committing on their behalf.
+- Include a `Co-authored-by` trailer when an AI coding agent makes a substantive contribution to the committed changes.
+- Use the agent's established or author-approved attribution identity.
+- Verify the appropriate co-author name and email address rather than inventing an identity.
+- Preserve existing co-author trailers and acknowledge other contributors when applicable.
+- Do not claim co-authorship for changes the agent did not contribute to.
+- Do not retroactively modify commit history solely to add attribution.
+
+Use the following commit message format when co-authorship applies:
+
+    Implement Nyquist lag-lead compensation visualization
+
+    Co-authored-by: <Agent Name> <Verified Email Address>
+
+Substantive contributions may include code implementation, debugging, refactoring, testing, documentation, and development environment configuration.
+
+AI co-authorship acknowledges assistance and does not replace the repository author's ownership or intellectual contributions.
+
+### After Pushing
+
+- Verify that the push was successful.
+- Confirm that the local and remote branches are synchronized.
+- Report the commit hash and commit message.
+- Identify any remaining uncommitted changes.
+- Report any errors or warnings encountered.
