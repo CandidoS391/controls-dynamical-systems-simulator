@@ -30,6 +30,7 @@
 #include "NyquistAnalysis.h"
 #include "NyquistDesign.h"
 
+#include <nlohmann/json.hpp>
 //const double kPi = 3.14159265358979323846;
 
 void SimulateFirstOrderDecayEuler() {

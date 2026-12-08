@@ -1,5 +1,6 @@
 CXX := g++
-CXXFLAGS := -Wall -Werror -std=c++17 -Iinclude
+JSON_INCLUDE := $(shell brew --prefix nlohmann-json)/include
+CXXFLAGS := -Wall -Werror -std=c++17 -Iinclude -I$(JSON_INCLUDE)
 
 all: simulation
 
