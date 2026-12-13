@@ -29,6 +29,7 @@
 #include "FrequencyResponse.h"
 #include "NyquistAnalysis.h"
 #include "NyquistDesign.h"
+#include "ConfigLoader.h"
 
 #include <nlohmann/json.hpp>
 //const double kPi = 3.14159265358979323846;
@@ -946,8 +947,28 @@ void ExportLagLeadNyquistDesign() {
   std::cout << "Lag-Lead Nyquist design data exported successfully.";  
 }
 
+void TestConfigLoader() {
+    TransferFunctionConfig config =
+        ConfigLoader::LoadTransferFunctionConfig(
+            "../configs/examples/basic_transfer_function.json");
+
+    std::cout << "System Name: " << config.name << '\n';
+
+    std::cout << "Numerator: ";
+    for (double coefficient : config.numerator) {
+        std::cout << coefficient << " ";
+    }
+
+    std::cout << "\nDenominator: ";
+    for (double coefficient : config.denominator) {
+        std::cout << coefficient << " ";
+    }
+
+    std::cout << '\n';
+}
+
 int main() {
-  ExportLagLeadNyquistDesign();
+  TestConfigLoader();
   
   return 0;
 }

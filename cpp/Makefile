@@ -26,7 +26,8 @@ simulation: src/main.cc \
 	src/PerformanceAnalysis.cc \
 	src/FrequencyResponse.cc \
 	src/NyquistAnalysis.cc \
-	src/NyquistDesign.cc
+	src/NyquistDesign.cc \
+	src/ConfigLoader.cc
 	$(CXX) $(CXXFLAGS) \
 	src/main.cc \
 	src/StateVector.cc \
@@ -51,6 +52,7 @@ simulation: src/main.cc \
 	src/FrequencyResponse.cc \
 	src/NyquistAnalysis.cc \
 	src/NyquistDesign.cc \
+	src/ConfigLoader.cc \
 	-o simulation
 
 run: simulation
