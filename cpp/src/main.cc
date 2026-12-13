@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <exception>
 #include <iostream>
 #include <fstream>
 #include <vector>
@@ -31,7 +33,6 @@
 #include "NyquistDesign.h"
 #include "ConfigLoader.h"
 
-#include <nlohmann/json.hpp>
 //const double kPi = 3.14159265358979323846;
 
 void SimulateFirstOrderDecayEuler() {
@@ -974,8 +975,48 @@ void TestConfigLoader() {
     }
 }
 
+bool TestConfiguredTransferFunction() {
+  const TransferFunctionConfig config = ConfigLoader::LoadTransferFunctionConfig(
+      "../configs/examples/basic_transfer_function.json");
+  const TransferFunction system(config.numerator, config.denominator);
+
+  const auto poles = system.GetPoles();
+  const auto zeros = system.GetZeros();
+  const bool stable = system.GetStability() == StabilityStatus::k_stable;
+  const auto system_type = system.GetSystemType();
+  const double dc_gain = system.Evaluate(0.0);
+
+  std::cout << "Testing: " << config.name << "\nPoles:";
+  for (const auto& pole : poles) {
+    std::cout << ' ' << pole;
+  }
+  std::cout << "\nFinite zero count: " << zeros.size()
+            << "\nStable: " << (stable ? "yes" : "no")
+            << "\nSystem type: " << system_type
+            << "\nDC gain: " << dc_gain << '\n';
+
+  // G(s) = 1 / ((s + 1)(s + 2)). The solver may return either pole first.
+  constexpr double kTolerance = 1e-9;
+  const auto has_pole = [&](double expected) {
+    return std::any_of(poles.begin(), poles.end(), [&](const auto& pole) {
+      return std::abs(pole - expected) <= kTolerance;
+    });
+  };
+  return poles.size() == 2 && has_pole(-1.0) && has_pole(-2.0) &&
+         zeros.empty() && stable && system_type == 0 &&
+         std::abs(dc_gain - 0.5) <= kTolerance;
+}
+
 int main() {
-  TestConfigLoader();
-  
+  try {
+    if (!TestConfiguredTransferFunction()) {
+      std::cerr << "[FAIL] Unexpected transfer function results.\n";
+      return 1;
+    }
+    std::cout << "[PASS] Configured transfer function.\n";
+  } catch (const std::exception& error) {
+    std::cerr << "[FAIL] " << error.what() << '\n';
+    return 1;
+  }
   return 0;
 }
