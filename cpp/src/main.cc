@@ -948,23 +948,30 @@ void ExportLagLeadNyquistDesign() {
 }
 
 void TestConfigLoader() {
-    TransferFunctionConfig config =
-        ConfigLoader::LoadTransferFunctionConfig(
-            "../configs/examples/basic_transfer_function.json");
+    const std::vector<std::string> filenames = {
+        "../configs/tests/empty_name.json",
+        "../configs/tests/empty_numerator.json",
+        "../configs/tests/empty_denominator.json",
+        "../configs/tests/zero_leading_denominator.json",
+        "../configs/tests/missing_denominator.json",
+        "../configs/tests/invalid_coefficient_type.json",
+        "../configs/tests/malformed_json.json",
+        "../configs/tests/nonexistent.json"
+    };
 
-    std::cout << "System Name: " << config.name << '\n';
+    for (const std::string& filename : filenames) {
+        std::cout << "Testing: " << filename << '\n';
 
-    std::cout << "Numerator: ";
-    for (double coefficient : config.numerator) {
-        std::cout << coefficient << " ";
+        try {
+            ConfigLoader::LoadTransferFunctionConfig(filename);
+
+            std::cout << "[FAIL] Invalid configuration accepted.\n";
+        } catch (const std::exception& error) {
+            std::cout << "[REJECTED] " << error.what() << '\n';
+        }
+
+        std::cout << '\n';
     }
-
-    std::cout << "\nDenominator: ";
-    for (double coefficient : config.denominator) {
-        std::cout << coefficient << " ";
-    }
-
-    std::cout << '\n';
 }
 
 int main() {
