@@ -160,29 +160,34 @@ them, and frequency/Nyquist classes evaluate them. `RouthTable` instead takes
 polynomial coefficients directly. There is no automatic conversion between the
 physical `DynamicalSystem` models and transfer functions.
 
-## Compilation and execution
+## Compilation and Execution
 
-Requirements are Make and a C++17 compiler. The Makefile defaults to `g++` and
-uses `-Wall -Werror -std=c++17 -Iinclude`; C++ compilation uses only the standard
-library. From the repository root:
+The build requires Make, a C++17 compiler (default `g++`), and the
+`nlohmann/json` headers. The Makefile uses `brew --prefix nlohmann-json`
+to locate the headers.
+
+From the repository root, build the executable and pass it exactly one JSON
+transfer function configuration file.
 
 ```sh
-cd cpp
-make
-./simulation
+make -C cpp
+./cpp/simulation configs/examples/basic_transfer_function.json
 ```
 
-Alternatively, `make run` builds and executes from `cpp/`. `make clean` removes
-the `simulation` executable. A compiler can be selected with `make CXX=clang++`.
-Header files are not listed as build prerequisites; after header changes, use
-`make clean` followed by `make` to ensure a rebuild.
+Alternatively, build and run in one command from the repository root.
+The `run` target executes inside `cpp/`, so relative paths in `CONFIG` start there.
 
-The current `main()` calls only `ExportLagLeadNyquistDesign()`. It exports the
-original plant $10/(s^3+6s^2+11s+6)$ and three lead-lag designs over 10,000
-logarithmically spaced frequencies from $10^{-4}$ to $100$ rad/s. Other simulation
-and export routines exist in `src/main.cc` but are not invoked automatically.
-There is no command-line scenario selector or configuration-file loader in the
-current entry point; selecting a different example requires changing the driver.
+```sh
+make -C cpp run CONFIG=../configs/examples/basic_transfer_function.json
+```
+
+The executable prints the system name, poles, zeros, stability, system type,
+and DC gain. It exits with code `0` on success, `1` if loading or analysis
+fails, or `2` if the argument list is invalid. The default run writes no CSV files.
+
+Use `make -C cpp CXX=clang++` to select Clang. After editing headers, run
+`make -C cpp clean` followed by `make -C cpp` because the Makefile does not
+track header dependencies.
 
 ## Data export and visualization
 

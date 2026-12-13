@@ -1007,15 +1007,48 @@ bool TestConfiguredTransferFunction() {
          std::abs(dc_gain - 0.5) <= kTolerance;
 }
 
-int main() {
+namespace {
+
+void PrintRoots(const char* label,
+                const std::vector<std::complex<double>>& roots) {
+  std::cout << label << ':';
+  if (roots.empty()) {
+    std::cout << " none";
+  }
+  for (const auto& root : roots) {
+    std::cout << ' ' << root;
+  }
+  std::cout << '\n';
+}
+
+void AnalyzeTransferFunction(const TransferFunctionConfig& config) {
+  const TransferFunction system(config.numerator, config.denominator);
+
+  std::cout << "System: " << config.name << '\n';
+  PrintRoots("Poles", system.GetPoles());
+  PrintRoots("Zeros", system.GetZeros());
+  system.PrintStability();
+  std::cout << "System type: " << system.GetSystemType() << '\n';
+
+  // Use the limit when direct substitution at s = 0 would divide by zero.
+  const double dc_gain = config.denominator.back() == 0.0
+                             ? system.LimitAtOriginAfterDividingBySPower(0)
+                             : system.Evaluate(0.0);
+  std::cout << "DC gain: " << dc_gain << '\n';
+}
+
+}  // namespace
+
+int main(int argc, char* argv[]) {
+  if (argc != 2 || argv[1][0] == '\0') {
+    std::cerr << "Usage: " << argv[0] << " <config.json>\n";
+    return 2;
+  }
+
   try {
-    if (!TestConfiguredTransferFunction()) {
-      std::cerr << "[FAIL] Unexpected transfer function results.\n";
-      return 1;
-    }
-    std::cout << "[PASS] Configured transfer function.\n";
+    AnalyzeTransferFunction(ConfigLoader::LoadTransferFunctionConfig(argv[1]));
   } catch (const std::exception& error) {
-    std::cerr << "[FAIL] " << error.what() << '\n';
+    std::cerr << "Error: " << error.what() << '\n';
     return 1;
   }
   return 0;

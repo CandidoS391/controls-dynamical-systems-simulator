@@ -55,8 +55,10 @@ simulation: src/main.cc \
 	src/ConfigLoader.cc \
 	-o simulation
 
+.PHONY: run
+# Example: make run CONFIG=../configs/examples/basic_transfer_function.json
 run: simulation
-	./simulation
+	./simulation "$$CONFIG"
 
 clean:
 	rm -f simulation
