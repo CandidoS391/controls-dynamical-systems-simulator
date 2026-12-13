@@ -122,14 +122,14 @@ After completing a task, summarize:
 
 ### Commit Messages
 
-Commit messages should be concise, descriptive, and written in the imperative mood.
+Commit messages should be concise, descriptive, and written in the imperative mood. And they should also follow the [Conventional Commits handbook](https://www.conventionalcommits.org/en/v1.0.0/).
 
 Examples:
 
-- `Implement Nyquist lag-lead compensation visualization`
-- `Updated Computational System technical report`
-- `Fixed CSV python loading data`
-- `Refactor transfer function class code`
+- `feat: implement Nyquist lag-lead compensation visualization`
+- `docs: update computational systems technical report`
+- `fix: correct CSV data loading in Python`
+- `refactor: restructure transfer function class`
 
 Avoid vague commit messages such as `Update files`, `Changes`, or `Fix stuff`.
 
