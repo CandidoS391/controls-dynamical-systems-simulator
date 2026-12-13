@@ -133,6 +133,8 @@ Examples:
 
 Avoid vague commit messages such as `Update files`, `Changes`, or `Fix stuff`.
 
+Ensure the changes made in the repository are representative to the changes being commited.
+
 ### Co-authorship and Attribution
 
 Co-authorship is valued and encouraged in this repository.
