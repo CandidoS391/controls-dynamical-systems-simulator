@@ -1,6 +1,7 @@
 #include <nlohmann/json.hpp>
 #include <fstream>
 #include <stdexcept>
+#include <limits>
 
 #include "ConfigLoader.h"
 
@@ -20,8 +21,8 @@ nlohmann::json ConfigLoader::ReadJsonFile(const std::string& filename) {
   }
 }
 
-TransferFunctionConfig ConfigLoader::LoadTransferFunctionConfig(const std::string& filename) {
-  const nlohmann::json json_data = ReadJsonFile(filename);
+TransferFunctionConfig ConfigLoader::ParseTransferFunctionConfig(
+  const nlohmann::json& json_data) {
 
   // Use at() for required keys so a missing system or field raises an exception.
   const nlohmann::json& system = json_data.at("system");
@@ -36,6 +37,12 @@ TransferFunctionConfig ConfigLoader::LoadTransferFunctionConfig(const std::strin
   ValidateTransferFunctionConfig(config);
 
   return config;
+}
+
+TransferFunctionConfig ConfigLoader::LoadTransferFunctionConfig(
+    const std::string& filename) {
+
+    return ParseTransferFunctionConfig(ReadJsonFile(filename));
 }
 
 void ConfigLoader::ValidateTransferFunctionConfig(
@@ -74,4 +81,117 @@ void ConfigLoader::ValidateTransferFunctionConfig(
         throw std::invalid_argument(
             "Leading denominator coefficient cannot be zero.");
     }
+}
+
+
+FrequencyResponseConfig ConfigLoader::ParseFrequencyResponseConfig(
+    const nlohmann::json& analysis) {
+
+    const auto& data = analysis.at("frequency_response");
+
+    if (!data.is_object()) {
+        throw std::invalid_argument(
+            "Frequency response configuration must be an object.");
+    }
+
+    FrequencyResponseConfig config{};
+
+    // An analysis block is enabled by default. A disabled block can omit
+    // the sweep and output settings.
+    config.enabled = data.value("enabled", true);
+
+    if (!config.enabled) {
+        return config;
+    }
+
+    config.min_frequency = data.at("min_frequency").get<double>();
+    config.max_frequency = data.at("max_frequency").get<double>();
+
+    const auto& samples = data.at("num_samples");
+
+    if (!samples.is_number_integer()) {
+        throw std::invalid_argument(
+            "Number of frequency samples must be an integer.");
+    }
+
+    // Reject negative signed counts before converting to an unsigned type.
+    if (!samples.is_number_unsigned() &&
+        samples.get<long long>() < 2) {
+        throw std::invalid_argument(
+            "Number of frequency samples must be at least 2.");
+    }
+
+    const auto sample_count = samples.get<unsigned long long>();
+
+    // Check that the count fits in std::size_t before narrowing it.
+    if (sample_count > std::numeric_limits<std::size_t>::max()) {
+        throw std::invalid_argument(
+            "Number of frequency samples exceeds the supported range.");
+    }
+
+    config.num_samples = static_cast<std::size_t>(sample_count);
+
+    config.output_file = data.value(
+        "output_file", std::string("output/frequency_response.csv"));
+
+    ValidateFrequencyResponseConfig(config);
+
+    return config;
+}
+
+void ConfigLoader::ValidateFrequencyResponseConfig(
+    const FrequencyResponseConfig& config) {
+
+    if (!std::isfinite(config.min_frequency) ||
+        !std::isfinite(config.max_frequency)) {
+        throw std::invalid_argument(
+            "Frequency limits must be finite.");
+    }
+
+    if (config.min_frequency < 0.0) {
+        throw std::invalid_argument(
+            "Minimum frequency cannot be negative.");
+    }
+
+    if (config.max_frequency <= config.min_frequency) {
+        throw std::invalid_argument(
+            "Maximum frequency must exceed minimum frequency.");
+    }
+
+    if (config.num_samples < 2) {
+        throw std::invalid_argument(
+            "Number of frequency samples must be at least 2.");
+    }
+
+    if (config.output_file.empty()) {
+        throw std::invalid_argument(
+            "Frequency response output path cannot be empty.");
+    }
+}
+
+SimulationConfig ConfigLoader::LoadSimulationConfig(
+    const std::string& filename) {
+
+    const nlohmann::json json_data = ReadJsonFile(filename);
+
+    SimulationConfig config;
+
+    config.system = ParseTransferFunctionConfig(json_data);
+
+    // A system-only file is valid. Parse a sweep only when its block is present.
+    if (json_data.contains("analysis")) {
+        const auto& analysis = json_data.at("analysis");
+
+        if (!analysis.is_object()) {
+            throw std::invalid_argument(
+                "Analysis configuration must be an object.");
+        }
+
+        if (analysis.contains("frequency_response")) {
+            config.frequency_response =
+                ParseFrequencyResponseConfig(analysis);
+        }
+    }
+
+    return config;
 }
