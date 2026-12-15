@@ -6,6 +6,7 @@
 #include <string>
 #include <complex>
 #include <cmath>
+#include <iomanip>
 
 #include "StateVector.h"
 #include "DynamicalSystem.h"
@@ -587,50 +588,50 @@ void ExportPoleZeroData() {
   ofs_2.close();
 }
 
-void ExportFrequencyResponseData() {
-  // Create the transfer function to analyze
-  TransferFunction transfer_function({1}, {1, 1});
+void ExportFrequencyResponseData(
+    const TransferFunction& transfer_function,
+    const FrequencyResponseConfig& config) {
 
-  // Generate a frequency sweep
-  std::vector<double> frequencies = FrequencyResponse::GenerateFrequencySweep(0.0, 20.0, 500);
+    const auto frequencies = FrequencyResponse::GenerateFrequencySweep(
+        config.min_frequency,
+        config.max_frequency,
+        config.num_samples);
 
-  // Build the FrequencyResponse object
-  FrequencyResponse frequency_response(transfer_function, frequencies);
+    const FrequencyResponse frequency_response(
+        transfer_function, frequencies);
 
-  // Get:
-  // frequencies
-  // complex responses
-  // magnitudes
-  // phases
-  const std::vector<double>& stored_frequencies = frequency_response.GetFrequencies();
-  const std::vector<std::complex<double>>& responses = frequency_response.GetResponses();
-  const std::vector<double>& magnitudes = frequency_response.GetMagnitudes();
-  const std::vector<double>& phases = frequency_response.GetPhases();
+    const auto& stored_frequencies = frequency_response.GetFrequencies();
+    const auto& responses = frequency_response.GetResponses();
+    const auto& magnitudes = frequency_response.GetMagnitudes();
+    const auto& phases = frequency_response.GetPhases();
 
-  // Open a CSV file
-  std::ofstream output_file("../output/frequency_response.csv");
+    std::ofstream output_file(config.output_file);
 
-  if (!output_file.is_open())
-    throw std::runtime_error("Could not open frequency response output file.");
+    if (!output_file.is_open()) {
+        throw std::runtime_error(
+            "Could not open output file: " + config.output_file);
+    }
 
-  // Write the header:
-  // frequency,real,imaginary,magnitude,phase
-  output_file << "frequency,real,imaginary,magnitude,phase" << std::endl;
+    output_file << std::setprecision(17);
+    output_file << "frequency,real,imaginary,magnitude,phase\n";
 
-  // Loop through every frequency-response sample:
-  //   write frequency
-  //   write response real part
-  //   write response imaginary part
-  //   write magnitude
-  //   write phase
-  for (size_t i = 0; i < stored_frequencies.size(); i++) {
-    output_file << stored_frequencies[i] << "," << responses[i].real() << "," << responses[i].imag() << "," << magnitudes[i] << "," << phases[i] << std::endl;
-  }
+    for (std::size_t i = 0; i < stored_frequencies.size(); i++) {
+        output_file << stored_frequencies[i] << ","
+                    << responses[i].real() << ","
+                    << responses[i].imag() << ","
+                    << magnitudes[i] << ","
+                    << phases[i] << '\n';
+    }
 
-  // Close the file
-  output_file.close();
+    output_file.close();
 
-  std::cout << "Frequency response data exported successfully." << std::endl;
+    if (!output_file) {
+        throw std::runtime_error(
+            "Failed to write output file: " + config.output_file);
+    }
+
+    std::cout << "Frequency response data exported to: "
+              << config.output_file << '\n';
 }
 
 void ExportNyquistData() {
@@ -1040,16 +1041,32 @@ void AnalyzeTransferFunction(const TransferFunctionConfig& config) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
-  if (argc != 2 || argv[1][0] == '\0') {
-    std::cerr << "Usage: " << argv[0] << " <config.json>\n";
-    return 2;
-  }
+    if (argc != 2 || argv[1][0] == '\0') {
+        std::cerr << "Usage: " << argv[0] << " <config.json>\n";
+        return 2;
+    }
 
-  try {
-    AnalyzeTransferFunction(ConfigLoader::LoadTransferFunctionConfig(argv[1]));
-  } catch (const std::exception& error) {
-    std::cerr << "Error: " << error.what() << '\n';
-    return 1;
-  }
-  return 0;
+    try {
+        const SimulationConfig config =
+            ConfigLoader::LoadSimulationConfig(argv[1]);
+
+        AnalyzeTransferFunction(config.system);
+
+        if (config.frequency_response.has_value() &&
+            config.frequency_response->enabled) {
+
+            const TransferFunction system(
+                config.system.numerator,
+                config.system.denominator);
+
+            ExportFrequencyResponseData(
+                system, config.frequency_response.value());
+        }
+
+    } catch (const std::exception& error) {
+        std::cerr << "Error: " << error.what() << '\n';
+        return 1;
+    }
+
+    return 0;
 }
