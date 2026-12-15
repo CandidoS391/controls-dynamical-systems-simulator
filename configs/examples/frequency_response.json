@@ -1,0 +1,16 @@
+{
+    "system": {
+        "name": "First Order Frequency Response",
+        "numerator": [1.0],
+        "denominator": [1.0, 1.0]
+    },
+    "analysis": {
+        "frequency_response": {
+            "enabled": true,
+            "min_frequency": 0.0,
+            "max_frequency": 20.0,
+            "num_samples": 500,
+            "output_file": "output/frequency_response.csv"
+        }
+    }
+}
