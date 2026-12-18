@@ -1,4 +1,5 @@
 #include <nlohmann/json.hpp>
+#include <filesystem>
 #include <fstream>
 #include <stdexcept>
 #include <limits>
@@ -169,6 +170,67 @@ void ConfigLoader::ValidateFrequencyResponseConfig(
     }
 }
 
+NyquistConfig ConfigLoader::ParseNyquistConfig(const nlohmann::json& analysis) {
+  const auto& data = analysis.at("nyquist");
+  if (!data.is_object()) {
+    throw std::invalid_argument("Nyquist configuration must be an object.");
+  }
+
+  NyquistConfig config;
+  config.enabled = data.value("enabled", true);
+  if (!config.enabled) {
+    return config;
+  }
+
+  config.max_frequency = data.at("max_frequency").get<double>();
+  const auto& samples = data.at("num_samples");
+  if (!samples.is_number_integer()) {
+    throw std::invalid_argument("Nyquist num_samples must be an integer.");
+  }
+  // Reject negative counts before converting to an unsigned size.
+  if (!samples.is_number_unsigned() && samples.get<long long>() < 0) {
+    throw std::invalid_argument("Nyquist num_samples must be at least 3.");
+  }
+  const auto count = samples.get<unsigned long long>();
+  if (count > std::numeric_limits<std::size_t>::max()) {
+    throw std::invalid_argument("Nyquist num_samples exceeds the supported range.");
+  }
+  config.num_samples = static_cast<std::size_t>(count);
+  config.indentation_radius =
+      data.value("indentation_radius", config.indentation_radius);
+  config.output_file = data.value("output_file", config.output_file);
+  config.metrics_file = data.value("metrics_file", config.metrics_file);
+
+  ValidateNyquistConfig(config);
+  return config;
+}
+
+void ConfigLoader::ValidateNyquistConfig(const NyquistConfig& config) {
+  if (!std::isfinite(config.max_frequency) || config.max_frequency <= 0.0) {
+    throw std::invalid_argument(
+        "Nyquist max_frequency must be finite and positive.");
+  }
+  if (config.num_samples < 3) {
+    throw std::invalid_argument("Nyquist num_samples must be at least 3.");
+  }
+  if (!std::isfinite(config.indentation_radius) ||
+      config.indentation_radius < 0.0 ||
+      config.indentation_radius >= config.max_frequency) {
+    throw std::invalid_argument(
+        "Nyquist indentation_radius must be finite, nonnegative, and "
+        "less than max_frequency.");
+  }
+  if (config.output_file.empty() || config.metrics_file.empty()) {
+    throw std::invalid_argument("Nyquist output paths cannot be empty.");
+  }
+  // Compare paths even when the output files have yet to be created.
+  if (std::filesystem::path(config.output_file).lexically_normal() ==
+      std::filesystem::path(config.metrics_file).lexically_normal()) {
+    throw std::invalid_argument(
+        "Nyquist output_file and metrics_file must be different.");
+  }
+}
+
 SimulationConfig ConfigLoader::LoadSimulationConfig(
     const std::string& filename) {
 
@@ -178,7 +240,7 @@ SimulationConfig ConfigLoader::LoadSimulationConfig(
 
     config.system = ParseTransferFunctionConfig(json_data);
 
-    // A system-only file is valid. Parse a sweep only when its block is present.
+    // A system-only file is valid. Parse each analysis independently.
     if (json_data.contains("analysis")) {
         const auto& analysis = json_data.at("analysis");
 
@@ -190,6 +252,9 @@ SimulationConfig ConfigLoader::LoadSimulationConfig(
         if (analysis.contains("frequency_response")) {
             config.frequency_response =
                 ParseFrequencyResponseConfig(analysis);
+        }
+        if (analysis.contains("nyquist")) {
+            config.nyquist = ParseNyquistConfig(analysis);
         }
     }
 

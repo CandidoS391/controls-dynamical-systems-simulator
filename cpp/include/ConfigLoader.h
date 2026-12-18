@@ -26,11 +26,21 @@ struct FrequencyResponseConfig {
     std::string output_file = "output/frequency_response.csv";
 };
 
-// Pair the required transfer function with an optional frequency response.
-// A present frequency response can still be explicitly disabled.
+// Store the Nyquist contour parameters and separate CSV destinations.
+struct NyquistConfig {
+  bool enabled = true;
+  double max_frequency = 0.0;
+  std::size_t num_samples = 0;
+  double indentation_radius = 0.0;
+  std::string output_file = "output/nyquist_data.csv";
+  std::string metrics_file = "output/nyquist_metrics.csv";
+};
+
+// Each optional analysis can be omitted or explicitly disabled.
 struct SimulationConfig {
     TransferFunctionConfig system;
     std::optional<FrequencyResponseConfig> frequency_response;
+    std::optional<NyquistConfig> nyquist;
 };
 
 class ConfigLoader {
@@ -46,10 +56,13 @@ class ConfigLoader {
     static FrequencyResponseConfig ParseFrequencyResponseConfig(const nlohmann::json& analysis);
     // Check the frequency bounds, sample count, and output path.
     static void ValidateFrequencyResponseConfig(const FrequencyResponseConfig& config);
+    // Read the Nyquist settings and validate enabled analyses.
+    static NyquistConfig ParseNyquistConfig(const nlohmann::json& analysis);
+    static void ValidateNyquistConfig(const NyquistConfig& config);
   public:
     // Extract the name, numerator, and denominator from the JSON system object.
     static TransferFunctionConfig LoadTransferFunctionConfig(const std::string& filename);
-    // Load the required system and any frequency response settings from a file.
+    // Load the required system and optional analysis settings from a file.
     static SimulationConfig LoadSimulationConfig(const std::string& filename);
 };
 

@@ -7,6 +7,8 @@
 #include <complex>
 #include <cmath>
 #include <iomanip>
+#include <limits>
+#include <optional>
 
 #include "StateVector.h"
 #include "DynamicalSystem.h"
@@ -634,95 +636,118 @@ void ExportFrequencyResponseData(
               << config.output_file << '\n';
 }
 
-void ExportNyquistData() {
-  // Create G(s) = 1 / (s + 1)
-  TransferFunction transfer_function({10}, {1, 6, 11, 6});
+namespace {
 
-  // Create the Nyquist analysis
-  NyquistAnalysis nyquist_analysis(transfer_function);
+struct CrossoverMetrics {
+  double frequency;
+  std::complex<double> response;
+  double margin;
+};
 
-  // Generate and map the Nyquist path
-  nyquist_analysis.GenerateNyquistPath(100.0, 500);
-  nyquist_analysis.MapNyquistPath();
+void WriteCrossoverMetrics(std::ostream& stream,
+                           const std::optional<CrossoverMetrics>& metrics) {
+  if (!metrics) {
+    stream << "NaN,NaN,NaN,NaN";
+    return;
+  }
+  stream << metrics->frequency << ',' << metrics->response.real() << ','
+         << metrics->response.imag() << ',' << metrics->margin;
+}
 
-  // Get the original and mapped paths
-  const std::vector<std::complex<double>>& s_path =
-      nyquist_analysis.GetSPath();
+}  // namespace
 
-  const std::vector<std::complex<double>>& mapped_path =
-      nyquist_analysis.GetMappedPath();
+void ExportNyquistData(const TransferFunction& transfer_function,
+                       const NyquistConfig& config) {
+  NyquistAnalysis analysis(transfer_function);
+  const double max_frequency = config.max_frequency;
+  const std::size_t num_samples = config.num_samples;
+  analysis.GenerateNyquistPath(max_frequency, num_samples,
+                               config.indentation_radius);
+  analysis.MapNyquistPath();
 
-  // Calculate the phase margins
-  double omega_pc = nyquist_analysis.GetPhaseCrossoverFrequency(100.0, 500);
-  double gain_margin = nyquist_analysis.GetGainMargin(100.0, 500);
+  const int open_loop_poles = analysis.CountOpenLoopRHPPoles();
+  const int encirclements = analysis.CountEncirclements();
+  const int closed_loop_poles = analysis.GetClosedLoopRHPPoles();
+  const bool stable = analysis.IsStable();
 
-  // Evaluate the mapped point at the phase-crossover frequency
-  std::complex<double> s_pc(0.0, omega_pc);
-  std::complex<double> response_pc = transfer_function.Evaluate(s_pc);
+  std::cout << "Open-loop RHP poles: " << open_loop_poles
+            << "\nNet encirclements of (-1, 0): " << encirclements
+            << "\nClosed-loop RHP poles: " << closed_loop_poles
+            << "\nClosed-loop stability: " << (stable ? "Stable" : "Unstable")
+            << '\n';
 
-  // Calculate the gain margins
-  double omega_gc = nyquist_analysis.GetGainCrossoverFrequency(100.0, 500);
-  double phase_margin = nyquist_analysis.GetPhaseMargin(100.0, 500);
-
-  // Evaluate the mapped point at the gain-crossover frequency
-  std::complex<double> s_gc(0.0, omega_gc);
-  std::complex<double> response_gc = transfer_function.Evaluate(s_gc);
-
-  // Open the CSV file
-  std::ofstream output_file("../output/nyquist_data.csv");
-
-  if (!output_file.is_open())
-    throw std::runtime_error("Could not open Nyquist output file.");
-
-  // Write the CSV header
-  output_file
-      << "s_real,s_imaginary,mapped_real,mapped_imaginary"
-      << std::endl;
-
-  // Write each point and its mapped value
-  for (size_t i = 0; i < s_path.size(); i++) {
-    output_file
-        << s_path[i].real() << ","
-        << s_path[i].imag() << ","
-        << mapped_path[i].real() << ","
-        << mapped_path[i].imag()
-        << std::endl;
+  // Each crossover determines the opposite margin. Either can exist alone.
+  std::optional<CrossoverMetrics> phase_crossover;
+  try {
+    const double omega =
+        analysis.GetPhaseCrossoverFrequency(max_frequency, num_samples);
+    phase_crossover = CrossoverMetrics{
+        omega, transfer_function.Evaluate({0.0, omega}),
+        analysis.GetGainMargin(max_frequency, num_samples)};
+    std::cout << std::setprecision(10)
+              << "Phase crossover frequency: " << omega << " rad/s\n"
+              << "Gain margin: " << phase_crossover->margin << '\n';
+  } catch (const NyquistAnalysis::CrossoverNotFound&) {
+    std::cout << "Phase crossover frequency: NaN\nGain margin: NaN\n";
   }
 
+  std::optional<CrossoverMetrics> gain_crossover;
+  try {
+    const double omega =
+        analysis.GetGainCrossoverFrequency(max_frequency, num_samples);
+    gain_crossover = CrossoverMetrics{
+        omega, transfer_function.Evaluate({0.0, omega}),
+        analysis.GetPhaseMargin(max_frequency, num_samples)};
+    std::cout << std::setprecision(10)
+              << "Gain crossover frequency: " << omega << " rad/s\n"
+              << "Phase margin: " << gain_crossover->margin << " degrees\n";
+  } catch (const NyquistAnalysis::CrossoverNotFound&) {
+    std::cout << "Gain crossover frequency: NaN\nPhase margin: NaN\n";
+  }
+
+  std::ofstream output_file(config.output_file);
+  if (!output_file) {
+    throw std::runtime_error("Could not open Nyquist contour: " +
+                             config.output_file);
+  }
+  std::ofstream metrics_file(config.metrics_file);
+  if (!metrics_file) {
+    throw std::runtime_error("Could not open Nyquist metrics: " +
+                             config.metrics_file);
+  }
+
+  constexpr int kPrecision = std::numeric_limits<double>::max_digits10;
+  const auto& s_path = analysis.GetSPath();
+  const auto& mapped_path = analysis.GetMappedPath();
+  output_file << std::setprecision(kPrecision)
+              << "s_real,s_imaginary,mapped_real,mapped_imaginary\n";
+  for (std::size_t i = 0; i < s_path.size(); ++i) {
+    output_file << s_path[i].real() << ',' << s_path[i].imag() << ','
+                << mapped_path[i].real() << ',' << mapped_path[i].imag() << '\n';
+  }
   output_file.close();
+  if (!output_file) {
+    throw std::runtime_error("Failed to write Nyquist contour: " +
+                             config.output_file);
+  }
 
-  // Metrics for phase margins
-  std::ofstream metrics_file("../output/nyquist_metrics.csv");
-
-  if (!metrics_file.is_open())
-    throw std::runtime_error("Could not open Nyquist metrics output file.");
-
-  metrics_file
-    << "phase_crossover_frequency,"
-    << "phase_crossover_real,"
-    << "phase_crossover_imaginary,"
-    << "gain_margin,"
-    << "gain_crossover_frequency,"
-    << "gain_crossover_real,"
-    << "gain_crossover_imaginary,"
-    << "phase_margin"
-    << std::endl;
-
-  metrics_file
-    << omega_pc << ","
-    << response_pc.real() << ","
-    << response_pc.imag() << ","
-    << gain_margin << ","
-    << omega_gc << ","
-    << response_gc.real() << ","
-    << response_gc.imag() << ","
-    << phase_margin
-    << std::endl;
-
+  metrics_file << std::setprecision(kPrecision)
+               << "phase_crossover_frequency,phase_crossover_real,"
+               << "phase_crossover_imaginary,gain_margin,"
+               << "gain_crossover_frequency,gain_crossover_real,"
+               << "gain_crossover_imaginary,phase_margin\n";
+  WriteCrossoverMetrics(metrics_file, phase_crossover);
+  metrics_file << ',';
+  WriteCrossoverMetrics(metrics_file, gain_crossover);
+  metrics_file << '\n';
   metrics_file.close();
+  if (!metrics_file) {
+    throw std::runtime_error("Failed to write Nyquist metrics: " +
+                             config.metrics_file);
+  }
 
-  std::cout << "Nyquist data exported successfully."
-            << std::endl;
+  std::cout << "Nyquist contour exported to: " << config.output_file
+            << "\nNyquist metrics exported to: " << config.metrics_file << '\n';
 }
 
 void TestNyquistDesign() {
@@ -1022,9 +1047,8 @@ void PrintRoots(const char* label,
   std::cout << '\n';
 }
 
-void AnalyzeTransferFunction(const TransferFunctionConfig& config) {
-  const TransferFunction system(config.numerator, config.denominator);
-
+void AnalyzeTransferFunction(const TransferFunction& system,
+                             const TransferFunctionConfig& config) {
   std::cout << "System: " << config.name << '\n';
   PrintRoots("Poles", system.GetPoles());
   PrintRoots("Zeros", system.GetZeros());
@@ -1050,17 +1074,15 @@ int main(int argc, char* argv[]) {
         const SimulationConfig config =
             ConfigLoader::LoadSimulationConfig(argv[1]);
 
-        AnalyzeTransferFunction(config.system);
+        const TransferFunction system(config.system.numerator,
+                                      config.system.denominator);
+        AnalyzeTransferFunction(system, config.system);
 
-        if (config.frequency_response.has_value() &&
-            config.frequency_response->enabled) {
-
-            const TransferFunction system(
-                config.system.numerator,
-                config.system.denominator);
-
-            ExportFrequencyResponseData(
-                system, config.frequency_response.value());
+        if (config.frequency_response && config.frequency_response->enabled) {
+            ExportFrequencyResponseData(system, *config.frequency_response);
+        }
+        if (config.nyquist && config.nyquist->enabled) {
+            ExportNyquistData(system, *config.nyquist);
         }
 
     } catch (const std::exception& error) {

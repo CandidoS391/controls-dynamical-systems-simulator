@@ -280,7 +280,7 @@ double NyquistAnalysis::GetPhaseCrossoverFrequency(double max_frequency, size_t 
   }
 
   // If there's no crossover found, then throw
-  throw std::runtime_error("Phase crossover was not found.");
+  throw CrossoverNotFound("Phase crossover was not found.");
 }
 
 double NyquistAnalysis::GetGainCrossoverFrequency(double max_frequency, size_t num_samples) const {
@@ -331,7 +331,7 @@ double NyquistAnalysis::GetGainCrossoverFrequency(double max_frequency, size_t n
   }
 
   // If there's no found crossover frequency, throw
-  throw std::runtime_error("Gain crossover was not found.");
+  throw CrossoverNotFound("Gain crossover was not found.");
 }
 
 double NyquistAnalysis::GetGainMargin(double max_frequency, size_t num_samples) const {

@@ -37,6 +37,12 @@ class NyquistAnalysis {
     bool IsStable() const;
 
     // ---- CALCULATING RELATIVE STABILITY ----
+    // The sweep completed without finding the requested crossover.
+    class CrossoverNotFound : public std::runtime_error {
+     public:
+      using std::runtime_error::runtime_error;
+    };
+
     // Calculate the phase crossover frequency
     double GetPhaseCrossoverFrequency(double max_frequency, size_t num_samples) const;
     // Calculate the gain crossover frequency
