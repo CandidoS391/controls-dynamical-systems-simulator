@@ -1,6 +1,9 @@
+import argparse
+from bisect import bisect_left
 import csv
-import matplotlib.pyplot as plt
 import math
+
+import matplotlib.pyplot as plt
 
 # Read in value from csv file
 def read_nyquist_analysis(filename):
@@ -110,8 +113,11 @@ def generate_m_levels(min_m, max_m, num_levels):
   if min_m < 0:
     raise ValueError("The minimum of M cannot be negative.")
 
-  if max_m <= min_m:
+  if max_m < min_m:
     raise ValueError("The maximum of M must be greater than the minimum of M.")
+
+  if math.isclose(min_m, max_m, abs_tol=1e-12):
+    return []
 
   # Calculate the spacing between the M levels
   linear_step = (max_m - min_m) / (num_levels - 1)
@@ -216,8 +222,10 @@ def calculate_n_values(mapped_real_values, mapped_imaginary_values):
     if abs(denominator) < 1e-8:
       continue
 
-    # Calculate the closed_loop, and by extension M
+    # Phase is undefined at zero and for nonfinite closed-loop responses.
     closed_loop = L / denominator
+    if closed_loop == 0 or not math.isfinite(abs(closed_loop)):
+      continue
     N = math.atan2(closed_loop.imag, closed_loop.real)
     N = math.degrees(N)
 
@@ -282,11 +290,14 @@ def generate_n_levels(min_n, max_n, num_levels, min_abs_phase):
   if num_levels < 2:
     raise ValueError("The number of levels must be at least 2.")
 
-  if max_n <= min_n:
+  if max_n < min_n:
     raise ValueError("The max of n must be greater than the min of n.")
 
   if min_abs_phase < 0:
     raise ValueError("The minimum absolute value phase must be at least 0 or above.")
+
+  if math.isclose(min_n, max_n, abs_tol=1e-10):
+    return []
 
   # Calculate the spacing between min and max n
   linear_step = (max_n - min_n) / (num_levels - 1)
@@ -302,10 +313,6 @@ def generate_n_levels(min_n, max_n, num_levels, min_abs_phase):
       continue
 
     n_levels.append(N)
-
-  # Check that n_levels aren't empty
-  if len(n_levels) == 0:
-    raise ValueError("There are no n_levels generated.")
 
   return n_levels
 
@@ -344,272 +351,166 @@ def generate_n_circle_points(geometry, num_points):
 
 # ---------- Plotting the Nyquist, the M circle, and the N circle ----------
 
-def plot_nyquist(s_real_values, s_imaginary_values, mapped_real_values, mapped_imaginary_values, phase_crossover_frequency, phase_crossover_real, phase_crossover_imaginary, gain_margin, gain_crossover_frequency, gain_crossover_real, gain_crossover_imaginary, phase_margin):
-  plt.plot(mapped_real_values, mapped_imaginary_values)
+def arc_lengths(x, y):
+    """Accumulate distance in CSV traversal order, including the indentation."""
+    distances = [0.0]
+    for i in range(1, len(x)):
+        step = math.hypot(x[i] - x[i - 1], y[i] - y[i - 1])
+        distances.append(distances[-1] + step)
+    return distances
 
-  # ---- Plotting the direction arrows
-  # Frequencies where arrows should start
-  # Frequencies where direction arrows should be placed
-  arrow_frequencies = [
-    0.5,
-    2.0,
-    -2.0,
-    -0.5
-  ]
 
-  # Controls the visible length of each arrow
-  arrow_length = 0.06
+def draw_direction_arrows(ax, x, y, distances):
+    total = distances[-1]
+    if not math.isfinite(total) or total == 0:
+        return
 
-  for target_frequency in arrow_frequencies:
-    closest_index = 0
-    smallest_difference = float("inf")
-
-    # Find the point on the imaginary axis closest
-    # to the desired frequency
-    for i in range(len(s_real_values)):
-      if abs(s_real_values[i]) < 1e-8:
-        current_difference = abs(
-          s_imaginary_values[i] - target_frequency
+    # Interpolate along the selected segment, even on sparsely sampled paths.
+    for fraction in (0.125, 0.375, 0.625, 0.875):
+        target = fraction * total
+        i = bisect_left(distances, target, lo=1)
+        length = distances[i] - distances[i - 1]
+        if length == 0:
+            continue
+        dx = (x[i] - x[i - 1]) / length
+        dy = (y[i] - y[i - 1]) / length
+        offset = target - distances[i - 1]
+        tip = (x[i - 1] + dx * offset, y[i - 1] + dy * offset)
+        ax.annotate(
+            "", xy=tip, xytext=(-14 * dx, -14 * dy),
+            textcoords="offset points",
+            arrowprops=dict(arrowstyle="->", color="black", lw=1.4,
+                            shrinkA=0, shrinkB=0),
+            zorder=7,
         )
 
-        if current_difference < smallest_difference:
-          smallest_difference = current_difference
-          closest_index = i
 
-    # Make sure there are neighboring points available
-    if closest_index == 0:
-      continue
+def label_frequencies(ax, s_real, s_imag, x, y, distances, reserved):
+    # The first segment of the exported path follows the positive imaginary
+    # axis from the origin (or indentation radius) to the maximum frequency.
+    end = 0
+    while (end + 1 < len(x) and s_real[end + 1] == 0
+           and s_imag[end + 1] > s_imag[end]):
+        end += 1
+    if not end or not math.isfinite(distances[end]) or distances[end] == 0:
+        return
 
-    if closest_index == len(mapped_real_values) - 1:
-      continue
-
-    # Use neighboring mapped points to estimate
-    # the local tangent direction of the curve
-    delta_real = (
-      mapped_real_values[closest_index + 1]
-      - mapped_real_values[closest_index - 1]
-    )
-
-    delta_imaginary = (
-      mapped_imaginary_values[closest_index + 1]
-      - mapped_imaginary_values[closest_index - 1]
-    )
-
-    # Find the length of the tangent vector
-    direction_length = math.hypot(
-      delta_real,
-      delta_imaginary
-    )
-
-    if direction_length < 1e-8:
-      continue
-
-    # Normalize the tangent direction
-    unit_real = delta_real / direction_length
-    unit_imaginary = delta_imaginary / direction_length
-
-    # Construct a short arrow following the tangent
-    arrow_end_real = (
-      mapped_real_values[closest_index]
-      + arrow_length * unit_real
-    )
-
-    arrow_end_imaginary = (
-      mapped_imaginary_values[closest_index]
-      + arrow_length * unit_imaginary
-    )
-
-    # Draw the direction arrow
-    plt.annotate(
-      "",
-      xy=(
-        arrow_end_real,
-        arrow_end_imaginary
-      ),
-      xytext=(
-        mapped_real_values[closest_index],
-        mapped_imaginary_values[closest_index]
-      ),
-      arrowprops=dict(arrowstyle="->")
-    )
-
-  # ---- Plotting Frequencies ----
-  label_frequencies = [
-    0.0,
-    0.25,
-    0.5,
-    1.0,
-    2.0,
-    5.0,
-    10.0
-  ]
-
-  arrow_frequency_step = 0.1
-
-  for target_frequency in label_frequencies:
-    closest_index = 0
-    smallest_difference = float("inf")
-
-    for i in range(len(s_real_values)):
-      # Consider points on the imaginary axis
-      if abs(s_real_values[i]) < 1e-8:
-        current_difference = abs(
-          s_imaginary_values[i] - target_frequency
+    # Keep labels separated in display space regardless of the model's gain.
+    occupied = [ax.transData.transform(p) for p in reserved]
+    pixels_per_point = ax.figure.dpi / 72
+    for step in range(7):
+        i = bisect_left(distances, distances[end] * (step / 6), hi=end + 1)
+        point = (x[i], y[i])
+        px, py = ax.transData.transform(point)
+        if any(abs(px - u) < 65 * pixels_per_point
+               and abs(py - v) < 24 * pixels_per_point for u, v in occupied):
+            continue
+        occupied.append((px, py))
+        # Offset labels across the curve so they do not cover its arrows.
+        before, after = max(0, i - 1), min(end, i + 1)
+        vertical = abs(y[after] - y[before]) > abs(x[after] - x[before])
+        if vertical:
+            left = px > ax.bbox.x0 + 0.8 * ax.bbox.width
+            offset = (-8 if left else 8, 0)
+            horizontal_align = "right" if left else "left"
+            vertical_align = "center"
+        else:
+            above = y[i] >= 0
+            offset = (0, 7 if above else -7)
+            horizontal_align = "center"
+            vertical_align = "bottom" if above else "top"
+        ax.scatter(*point, s=22, zorder=5)
+        ax.annotate(
+            f"ω = {s_imag[i]:.3g}", point, xytext=offset,
+            textcoords="offset points", ha=horizontal_align,
+            va=vertical_align, fontsize=9, zorder=8,
+            bbox=dict(facecolor="white", edgecolor="none", alpha=0.8, pad=1),
         )
 
-        if current_difference < smallest_difference:
-          smallest_difference = current_difference
-          closest_index = i
 
-    # Mark the mapped locations
-    plt.scatter(
-      mapped_real_values[closest_index],
-      mapped_imaginary_values[closest_index]
-    )
-
-    # Label the corresponding frequency
-    plt.annotate(
-      f"ω = {s_imaginary_values[closest_index]:.2f}",
-      (
-        mapped_real_values[closest_index],
-        mapped_imaginary_values[closest_index]
-      )
-    )
-
-  # Mark the Nyquist crtiical point
-  plt.scatter(-1.0, 0.0)
-
-  plt.annotate(
-    "(-1, 0)",
-    (-1.0, 0.0)
-  )
-
-  # Mark the phase-crossover point
-  plt.scatter(
-    phase_crossover_real,
-    phase_crossover_imaginary,
-    zorder=6
-  )
-
-  # Mark the gain-crossover point
-  plt.scatter(
-    gain_crossover_real,
-    gain_crossover_imaginary,
-    zorder=6
-  )
-
-  # Draw the gain-margin indicator
-  plt.plot(
-    [phase_crossover_real, -1.0],
-    [phase_crossover_imaginary, 0.0],
-    linestyle="--"
-  )
-
-  # Draw the radius to the gain-crossover point
-  plt.plot(
-    [0.0, gain_crossover_real],
-    [0.0, gain_crossover_imaginary],
-    linestyle="--"
-  )
-
-  # Draw the negative real-axis reference
-  plt.plot(
-    [0.0, -1.0],
-    [0.0, 0.0],
-    linestyle="--"
-  )
-
-  # ---- Phase Margin Arc ----
-  arc_radius = 0.20
-  num_arc_points = 100
-
-  gain_crossover_angle = math.atan2(
-    gain_crossover_imaginary,
-    gain_crossover_real
-  )
-
-  arc_angles = [
-    -math.pi + i * (
-      gain_crossover_angle + math.pi
-    ) / (num_arc_points - 1)
-    for i in range(num_arc_points)
-  ]
-
-  arc_real = [
-    arc_radius * math.cos(angle)
-    for angle in arc_angles
-  ]
-
-  arc_imaginary = [
-    arc_radius * math.sin(angle)
-    for angle in arc_angles
-  ]
-
-  plt.plot(
-    arc_real,
-    arc_imaginary
-  )
-
-  # Reference for the crossover angle
-  reference_real = -arc_radius
-
-  crossover_ray_real = (
-    arc_radius * math.cos(gain_crossover_angle)
-  )
-  crossover_ray_imaginary = (
-    arc_radius * math.sin(gain_crossover_angle)
-  )
-
-  plt.plot(
-    [0.0, reference_real],
-    [0.0, 0.0],
-    linestyle="--"
-  )
-
-  plt.plot(
-    [0.0, crossover_ray_real],
-    [0.0, crossover_ray_imaginary],
-    linestyle="--"
-  )
-
-  # Annotate the actual numerical gain margin
-  plt.annotate(
-    f"GM = {gain_margin:.2f}\n"
-    f"$\\omega_{{pc}}$ = {phase_crossover_frequency:.2f}",
-    (phase_crossover_real, phase_crossover_imaginary),
-    xytext=(-75, 55),
-    textcoords="offset points",
-    arrowprops=dict(arrowstyle="->")
-  )
-
-  # Annotate the actual numerical phase margin
-  plt.annotate(
-    f"PM = {phase_margin:.2f}°\n"
-    f"$\\omega_{{gc}}$ = {gain_crossover_frequency:.2f}",
-    (gain_crossover_real, gain_crossover_imaginary),
-    xytext=(55, 25),
-    textcoords="offset points",
-    arrowprops=dict(arrowstyle="->")
-  )
+def draw_contour(ax, x, y):
+    ax.plot(x, y, color="C0", lw=1.8, zorder=4)
+    if min(x) == max(x) and min(y) == max(y):
+        ax.scatter(x[0], y[0], color="C0", zorder=5)
+    ax.axhline(0, lw=0.9)
+    ax.axvline(0, lw=0.9)
+    ax.scatter(-1, 0, color="C3", zorder=6)
+    ax.annotate("(-1, 0)", (-1, 0), xytext=(-5, 8), textcoords="offset points",
+                ha="right", va="bottom", zorder=8,
+                bbox=dict(facecolor="white", edgecolor="none", alpha=0.8, pad=1))
+    ax.set(xlabel="Re", ylabel="Im", title="Nyquist plot", aspect="equal")
+    ax.grid(True, alpha=0.45)
 
 
+def plot_nyquist(
+    s_real_values, s_imaginary_values, mapped_real_values, mapped_imaginary_values,
+    phase_crossover_frequency, phase_crossover_real, phase_crossover_imaginary,
+    gain_margin, gain_crossover_frequency, gain_crossover_real,
+    gain_crossover_imaginary, phase_margin,
+):
+    ax = plt.gca()
+    x, y = mapped_real_values, mapped_imaginary_values
+    draw_contour(ax, x, y)
 
-  # Plot formatting
-  plt.xlabel("Re")
-  plt.ylabel("Im")
-  plt.title("Nyquist plot")
+    pc = (phase_crossover_real, phase_crossover_imaginary)
+    gc = (gain_crossover_real, gain_crossover_imaginary)
+    reserved = [(-1, 0)]
+    labels = []
+    if all(math.isfinite(v) for v in (phase_crossover_frequency, *pc)):
+        reserved.append(pc)
+        ax.scatter(*pc, color="C2", zorder=6)
+        label = rf"$\omega_{{pc}}$ = {phase_crossover_frequency:.3g}"
+        if math.isfinite(gain_margin):
+            ax.plot([pc[0], -1], [pc[1], 0], "--", color="C2", zorder=3)
+            label = f"GM = {gain_margin:.3g}\n" + label
+        labels.append((pc, label, "C2", "top"))
 
-  plt.axhline(0)
-  plt.axvline(0)
+    if all(math.isfinite(v) for v in (gain_crossover_frequency, *gc)):
+        reserved.append(gc)
+        ax.scatter(*gc, color="C1", zorder=6)
+        label = rf"$\omega_{{gc}}$ = {gain_crossover_frequency:.3g}"
+        if math.isfinite(phase_margin):
+            ax.plot([0, gc[0]], [0, gc[1]], "--", color="C1", zorder=3)
+            ax.plot([0, -1], [0, 0], "--", color="C1")
+            # Use the signed margin so negative margins follow the short arc.
+            angles = [-math.pi + math.radians(phase_margin) * i / 99
+                      for i in range(100)]
+            radius = 0.2 * math.hypot(*gc)
+            ax.plot([radius * math.cos(a) for a in angles],
+                    [radius * math.sin(a) for a in angles], color="C1", zorder=4)
+            label = f"PM = {phase_margin:.2f}°\n" + label
+        labels.append((gc, label, "C1", "bottom"))
 
-  plt.grid(True)
+    # Fit the locus and reference points before drawing the background grid.
+    ax.update_datalim([(0, 0)])
+    xmin, ymin, width, height = ax.dataLim.bounds
+    padding = 0.13 * max(width, height)
+    ax.set_xlim(xmin - padding, xmin + width + padding)
+    ax.set_ylim(ymin - padding, ymin + height + padding)
+    ax.apply_aspect()
+
+    for point, label, color, alignment in labels:
+        # Anchor callouts inside the axes, above and below the contour.
+        left = point[0] < xmin + width / 2
+        if height > 1.5 * width:
+            left = not left
+        top = alignment == "top"
+        ax.annotate(
+            label, point, xytext=(0.04 if left else 0.96, 0.96 if top else 0.04),
+            textcoords="axes fraction", ha="left" if left else "right",
+            va=alignment, zorder=9,
+            bbox=dict(facecolor="white", edgecolor="none", alpha=0.9),
+            arrowprops=dict(arrowstyle="->", color=color),
+        )
+
+    distances = arc_lengths(x, y)
+    draw_direction_arrows(ax, x, y, distances)
+    label_frequencies(ax, s_real_values, s_imaginary_values, x, y,
+                      distances, reserved)
 
 
 def plot_m_circles(m_levels, num_points):
   # Validate the inputs
-  if len(m_levels) == 0:
-    raise ValueError("There is no m-levels passed in.")
-
   if num_points < 2:
     raise ValueError("The number of points must be at least 2 or greater.")
 
@@ -631,10 +532,7 @@ def plot_m_circles(m_levels, num_points):
         geometry,
         num_points
       )
-      plt.plot(
-        x_values,
-        y_values
-      )
+      plt.plot(x_values, y_values, lw=0.9, alpha=0.55, zorder=1)
       continue
 
     # Defensive case in case an invalid geometric type is catched
@@ -642,9 +540,6 @@ def plot_m_circles(m_levels, num_points):
 
 def plot_n_circles(n_levels, num_points):
   # Validate the inputs
-  if len(n_levels) == 0:
-    raise ValueError("There is no n-levels passed in.")
-
   if num_points < 2:
     raise ValueError("The number of points must be at least 2.")
 
@@ -653,10 +548,7 @@ def plot_n_circles(n_levels, num_points):
     # Obtain the geometry via calculate_n_circle
     geometry = calculate_n_circle(N)
 
-    '''
-    The special case here, compared to m circles is that at N = 1, it is the REAL AXIS,
-    unlike at M = 1, at which the geometry was a vertical line.
-    '''
+    # Phase levels at multiples of 180 degrees lie on the real axis.
     if geometry["type"] == "line":
       plt.axhline(
         y = geometry["y"]
@@ -665,159 +557,61 @@ def plot_n_circles(n_levels, num_points):
 
     if geometry["type"] == "circle":
       x_values, y_values = generate_n_circle_points(geometry, num_points)
-      plt.plot(x_values, y_values)
+      plt.plot(x_values, y_values, lw=0.9, alpha=0.55, zorder=1)
       continue
 
     # If the geometry is not either a line or a cricle, raise a value error
     raise ValueError("Invalid geometric type.")
 
 def main():
-  # Read Nyquist path data
-  (
-    s_real_values,
-    s_imaginary_values,
-    mapped_real_values,
-    mapped_imaginary_values
-  ) = read_nyquist_analysis(
-    "output/nyquist_data.csv"
-  )
+    parser = argparse.ArgumentParser(
+        description="Plot the Nyquist contour and relative stability metrics.",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument("--contour-csv", default="output/nyquist_data.csv",
+                        help="Nyquist contour CSV")
+    parser.add_argument("--metrics-csv", default="output/nyquist_metrics.csv",
+                        help="Crossover and margin CSV")
+    parser.add_argument("--labeled-output",
+                        default="output/nyquist_plot_with_labels.png",
+                        help="PNG with frequency and margin annotations")
+    parser.add_argument("--unlabeled-output",
+                        default="output/nyquist_plot_without_labels.png",
+                        help="PNG showing the full M/N grid")
+    args = parser.parse_args()
 
-  # Read Nyquist relative-stability metrics
-  (
-    phase_crossover_frequency,
-    phase_crossover_real,
-    phase_crossover_imaginary,
-    gain_margin,
-    gain_crossover_frequency,
-    gain_crossover_real,
-    gain_crossover_imaginary,
-    phase_margin
-  ) = read_nyquist_metrics(
-    "output/nyquist_metrics.csv"
-  )
+    contour = read_nyquist_analysis(args.contour_csv)
+    metrics = read_nyquist_metrics(args.metrics_csv)
+    x, y = contour[2:]
+    if not x or not all(math.isfinite(v) for values in contour for v in values):
+        parser.error("The contour CSV must contain finite contour coordinates.")
 
-  # ----- Obtaining and plotting M values -----
-  # Calculate M values from the mapped Nyquist response
-  m_values = calculate_m_values(
-    mapped_real_values,
-    mapped_imaginary_values
-  )
+    m_values = calculate_m_values(x, y)
+    n_values = calculate_n_values(x, y)
+    m_levels = generate_m_levels(*get_m_range(m_values), 5) if m_values else []
+    # A real response can alternate between +180 and -180 degrees solely
+    # because of signed zero. It has no spread of non-real phase contours.
+    n_levels = []
+    if any(abs(math.sin(math.radians(n))) > 1e-8 for n in n_values):
+        n_levels = generate_n_levels(*get_n_range(n_values), 9, 10)
 
-  # Find the observed M range
-  min_m, max_m = get_m_range(
-    m_values
-  )
+    # The labeled view keeps the contour limits when adding the grid.
+    labeled = plt.figure(figsize=(9, 7))
+    plot_nyquist(*contour, *metrics)
+    plot_m_circles(m_levels, 200)
+    plot_n_circles(n_levels, 200)
+    labeled.savefig(args.labeled_output, bbox_inches="tight", dpi=150)
 
-  # Automatically generate the M levels
-  m_levels = generate_m_levels(
-    min_m,
-    max_m,
-    5
-  )
+    # The overview includes the full circle geometry.
+    overview, ax = plt.subplots(figsize=(9, 7))
+    draw_contour(ax, x, y)
+    plot_m_circles(m_levels, 200)
+    plot_n_circles(n_levels, 200)
+    overview.savefig(args.unlabeled_output, bbox_inches="tight", dpi=150)
+    plt.show()
 
-  # ----- Obtaining and plotting M values -----
-  # Calculate N values
-  n_values = calculate_n_values(
-    mapped_real_values,
-    mapped_imaginary_values
-  )
-
-  # Determined observed N range
-  min_n, max_n = get_n_range(n_values)
-
-  # Generate desired N levels
-  n_levels = generate_n_levels(
-    min_n,
-    max_n,
-    9,
-    10.0
-  )
-
-  # ----- Figure 1: Zoomed Nyquist analysis -----
-  plt.figure()
-
-  plot_nyquist(
-    s_real_values,
-    s_imaginary_values,
-    mapped_real_values,
-    mapped_imaginary_values,
-    phase_crossover_frequency,
-    phase_crossover_real,
-    phase_crossover_imaginary,
-    gain_margin,
-    gain_crossover_frequency,
-    gain_crossover_real,
-    gain_crossover_imaginary,
-    phase_margin
-  )
-
-  # Preserve the normal Nyquist viewing window
-  x_limits = plt.xlim()
-  y_limits = plt.ylim()
-
-  plot_m_circles(
-    m_levels,
-    200
-  )
-
-  plot_n_circles(
-    n_levels,
-    200
-  )
-
-  # Restore the zoomed Nyquist view
-  plt.xlim(x_limits)
-  plt.ylim(y_limits)
-
-  plt.savefig(
-    "output/nyquist_plot_with_labels.png"
-  )
-
-  plt.show()
-
-  # ----- Figure 2: Full N-cricle geometry -----
-  plt.figure()
-
-  # Plot the basic Nyquist response
-  plt.plot(
-    mapped_real_values,
-    mapped_imaginary_values
-  )
-
-  # Mark the critical point
-  plt.scatter(-1, 0)
-  plt.annotate(
-    "(-1, 0)",
-    (-1, 0)
-  )
-
-  # Draw the real and imaginary axes
-  plt.axhline(y=0)
-  plt.axvline(x=0)
-
-  # Overlay the M and N circles
-  plot_m_circles(
-    m_levels,
-    200
-  )
-
-  plot_n_circles(
-    n_levels,
-    200
-  )
-
-  plt.xlabel("Re")
-  plt.ylabel("Im")
-  plt.title("Nyquist Plot")
-  plt.grid()
-
-  plt.savefig(
-    "output/nyquist_plot_without_labels.png"
-  )
-
-  plt.show()
 
 if __name__ == "__main__":
-  main()
+    main()
   
 
