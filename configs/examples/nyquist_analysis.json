@@ -1,0 +1,17 @@
+{
+    "system": {
+        "name": "Nyquist Stability Analysis",
+        "numerator": [10.0],
+        "denominator": [1.0, 6.0, 11.0, 6.0]
+    },
+    "analysis": {
+        "nyquist": {
+            "enabled": true,
+            "max_frequency": 100.0,
+            "num_samples": 10000,
+            "indentation_radius": 0.0,
+            "output_file": "output/nyquist_data.csv",
+            "metrics_file": "output/nyquist_metrics.csv"
+        }
+    }
+}
