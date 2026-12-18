@@ -3,7 +3,8 @@
 This directory holds example JSON inputs for the Computational Systems and EM
 Toolkit. JSON keeps model parameters separate from C++ source in a readable,
 machine-parseable format. Pass a configuration file to the C++ executable to
-analyze a transfer function and optionally export its frequency response.
+analyze a transfer function, export its frequency response, or run a Nyquist
+stability analysis. Both analyses can run on the same system in one invocation.
 See the [project README](../README.md) for the broader project scope.
 
 ## Directory structure
@@ -13,7 +14,8 @@ configs/
 ├── README.md
 └── examples/
     ├── basic_transfer_function.json
-    └── frequency_response.json
+    ├── frequency_response.json
+    └── nyquist_analysis.json
 ```
 
 ## Transfer function format
@@ -95,6 +97,61 @@ skip export. A disabled block can contain just `"enabled": false`.
 The CSV columns are `frequency` (rad/s), `real`, `imaginary`, `magnitude`
 (linear scale), and `phase` (radians).
 
+## Nyquist stability analysis
+
+The [Nyquist example](examples/nyquist_analysis.json) uses the open-loop
+transfer function
+
+$$
+G(s) = \frac{10}{s^3 + 6s^2 + 11s + 6}.
+$$
+
+```json
+{
+  "system": {
+    "name": "Nyquist Stability Analysis",
+    "numerator": [10.0],
+    "denominator": [1.0, 6.0, 11.0, 6.0]
+  },
+  "analysis": {
+    "nyquist": {
+      "enabled": true,
+      "max_frequency": 100.0,
+      "num_samples": 10000,
+      "indentation_radius": 0.0,
+      "output_file": "output/nyquist_data.csv",
+      "metrics_file": "output/nyquist_metrics.csv"
+    }
+  }
+}
+```
+
+| Field | JSON type | Requirement or default |
+| --- | --- | --- |
+| `enabled` | Boolean | Defaults to `true` when the block is present. Omit the block or set this to `false` to skip the analysis. |
+| `max_frequency` | Number | Required when enabled. The loader accepts finite positive values. Use a value above $10^{-6}$ rad/s for the crossover searches. |
+| `num_samples` | Integer | Required when enabled. At least 3 samples per contour segment and per crossover sweep. |
+| `indentation_radius` | Number | Defaults to `0.0`. A positive value detours around the origin. The radius must be finite, nonnegative, and smaller than `max_frequency`. |
+| `output_file` | String | Contour CSV. Defaults to `output/nyquist_data.csv`. |
+| `metrics_file` | String | Relative stability CSV. Defaults to `output/nyquist_metrics.csv`. |
+
+The two paths must be nonempty and distinct. To run both analyses, place
+`nyquist` and `frequency_response` side by side inside the same `analysis`
+object and use a separate file for each of the three exports.
+
+The console reports open-loop and closed-loop right-half-plane pole counts,
+net encirclements of $(-1,0)$, closed-loop stability, and relative stability
+metrics. The example has zero encirclements and a stable closed loop.
+
+- The contour CSV pairs each point in the $s$-plane with its mapped value
+  using `s_real`, `s_imaginary`, `mapped_real`, and `mapped_imaginary`.
+  Adjacent segments share endpoints, so the example writes 29,998 data rows.
+- The metrics CSV records both crossover frequencies (rad/s), their mapped
+  coordinates, the gain margin (linear ratio), and the phase margin (degrees).
+  A missing phase crossover gives `NaN` for its coordinates, frequency, and
+  gain margin. A missing gain crossover similarly affects the phase margin.
+  The other crossover and the contour remain available.
+
 ## Running and plotting the examples
 
 Build and run from the repository root so that the example's relative output
@@ -106,12 +163,19 @@ mkdir -p output
 ./cpp/simulation configs/examples/basic_transfer_function.json
 ./cpp/simulation configs/examples/frequency_response.json
 python3 python/plotting/plot_polar_response.py
+./cpp/simulation configs/examples/nyquist_analysis.json
+python3 python/plotting/plot_nyquist_analysis.py
 ```
 
 Relative output paths resolve from the executable's working directory.
 The parent directory must exist. Export overwrites an existing CSV at the
 same path. With `make -C cpp run`, the working directory is `cpp/`, so the
-default output path resolves to `cpp/output/frequency_response.csv`.
+default paths resolve under `cpp/output/`.
+
+The Nyquist script reads the contour and metrics CSVs from the same run.
+For custom paths, pass `output_file` as `--contour-csv` and `metrics_file`
+as `--metrics-csv`. See the [Python plotting guide](../python/README.md)
+for environment setup and PNG output options.
 
 The [polar plotting script](../python/plotting/plot_polar_response.py) requires
 Matplotlib. It reads `output/frequency_response.csv` and saves
@@ -131,8 +195,8 @@ $$
 
 `ConfigLoader::LoadSimulationConfig()` validates the JSON and returns a
 `SimulationConfig` with a required `TransferFunctionConfig` and optional
-`FrequencyResponseConfig`. The driver constructs a `TransferFunction` from
-the parsed coefficients and runs the enabled analysis.
+`FrequencyResponseConfig` and `NyquistConfig` settings. The driver constructs
+one `TransferFunction` from the parsed coefficients and runs each enabled analysis.
 
 The loader uses the header-only `nlohmann/json` library. The Makefile locates
 the headers through Homebrew's `nlohmann-json` formula. See the
