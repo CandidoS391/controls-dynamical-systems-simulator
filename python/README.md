@@ -6,13 +6,13 @@ from the **repository root** so relative paths resolve to `output/`.
 
 ## Set up Python
 
-Use Python 3 with Matplotlib. The lag compensation script also imports NumPy.
-On macOS or Linux, create an isolated environment and install both packages.
+Use Python 3.10 or later with Matplotlib. On macOS or Linux, create an isolated
+environment and install Matplotlib.
 
 ```sh
 python3 -m venv ~/.venvs/computational-systems
 source ~/.venvs/computational-systems/bin/activate
-python3 -m pip install matplotlib numpy
+python3 -m pip install matplotlib
 ```
 
 In a new terminal, repeat the `source` command to activate the environment.
@@ -20,7 +20,7 @@ For a terminal without a graphical display, set `export MPLBACKEND=Agg` before
 running the scripts. Matplotlib saves the PNGs and may warn that it cannot
 open an interactive window.
 
-## Generate and plot Nyquist data
+## Generate and plot Nyquist stability data
 
 Git ignores `output/*.csv`, so a fresh checkout needs numerical data first.
 If the CSVs already exist, run just the plotting command. Otherwise, follow
@@ -82,30 +82,63 @@ Keep this input path when configuring the sweep. The basic transfer function
 example prints a console summary only. See the [configuration guide](../configs/README.md)
 for parameters and instructions for running both analyses together.
 
+## Plot Nyquist compensation designs
+
+Each enabled `analysis.nyquist_design` configuration generates one CSV.
+The shared plotter groups the rows by `network_index` and uses the configured
+names in the legend. Duplicate names are labeled with their network indices.
+The lead, lag, and lead-lag scripts also accept their older wide-format CSVs.
+
+| Method | JSON example in `configs/examples/` | Script in `python/plotting/` | Default CSV and PNG stem in `output/` |
+| --- | --- | --- | --- |
+| Gain-factor | `nyquist_gain_factor_design.json` | `nyquist_gain_factor_design_plot.py` | `nyquist_gain_factor_design` |
+| Lead | `nyquist_lead_design.json` | `nyquist_lead_design_plot.py` | `nyquist_lead_design` |
+| Lag | `nyquist_lag_design.json` | `nyquist_lag_design_plot.py` | `nyquist_lag_design` |
+| Lead-lag | `nyquist_lead_lag_design.json` | `nyquist_lag_lead_design_plot.py` | `nyquist_lag_lead_design` |
+
+With the engine built, generate the lead CSV and save a figure without opening
+a window. From the repository root, run
+
+```sh
+mkdir -p output
+./cpp/simulation configs/examples/nyquist_lead_design.json
+python3 python/plotting/nyquist_lead_design_plot.py \
+  --config configs/examples/nyquist_lead_design.json --no-show
+```
+
+The optional lead-only `--config` takes the matching JSON. The script uses the
+configured zero $z$ and pole $p$ to choose landmarks, including the sample
+nearest the maximum phase-lead frequency $\sqrt{zp}$ when it is covered by the
+sweep. Without the JSON, the landmark labels show sample frequencies.
+
+All four scripts accept `--input` for the CSV, `--output` for the 300 DPI PNG,
+and `--no-show` to skip the plot window. Set `--input` to the CSV path specified
+by the configuration's `output_file` when using a custom export path. For
+example, to preserve the default lag figure, run
+
+```sh
+./cpp/simulation configs/examples/nyquist_lag_design.json
+python3 python/plotting/nyquist_lag_design_plot.py \
+  --input output/nyquist_lag_design.csv \
+  --output output/lag_comparison.png --no-show
+```
+
+The lag figure pairs the full contour with a zoom of the critical point and
+phase-margin geometry. The gain-factor plot distinguishes a unity-gain locus
+that coincides with the original response. The lead plot also draws the mirrored
+branch. Phase-margin annotations use unit-magnitude crossings bracketed by the
+samples. They are estimates from the exported sweep. Use Nyquist stability
+analysis for a closed-loop stability classification.
+
 ## Other plotting scripts
 
-These scripts use separate datasets from the corresponding C++ simulation
-or design routines. The two JSON analyses above generate only their own
-CSVs. Check that the required files exist before running another script.
-
-For a pole-zero map, supply a CSV with columns `type,real,imaginary`.
+These scripts use CSVs from their corresponding C++ simulation or export
+routines. For a pole-zero map, supply a CSV with columns `type,real,imaginary`.
 The script saves a PNG beside the CSV with the same base name.
 
 ```sh
 python3 python/plotting/plot_s_plane.py output/simple_pole_zero_data.csv
 ```
-
-Run compensation plots directly, for example
-
-```sh
-python3 python/plotting/nyquist_lag_lead_design_plot.py
-```
-
-| Script in `python/plotting/` | Input in `output/` | Figure in `output/` |
-| --- | --- | --- |
-| `nyquist_lead_design_plot.py` | `nyquist_lead_design.csv` | `nyquist_lead_design.png` |
-| `nyquist_lag_design_plot.py` | `nyquist_lag_design.csv` | `nyquist_lag_design.png` |
-| `nyquist_lag_lead_design_plot.py` | `nyquist_lag_lead_design.csv` | `nyquist_lag_lead_design.png` |
 
 Time-domain scripts compare Euler and fourth-order Runge–Kutta results.
 Each requires two files in `output/`, named `<prefix>_euler.csv` and
