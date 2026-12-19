@@ -9,6 +9,7 @@
 #include <iomanip>
 #include <limits>
 #include <optional>
+#include <variant>
 
 #include "StateVector.h"
 #include "DynamicalSystem.h"
@@ -1047,6 +1048,165 @@ void PrintRoots(const char* label,
   std::cout << '\n';
 }
 
+std::vector<double> GenerateDesignSweep(const NyquistDesignConfig& config) {
+  if (config.frequency_spacing == FrequencySpacing::kLinear) {
+    return FrequencyResponse::GenerateFrequencySweep(
+        config.min_frequency, config.max_frequency, config.num_samples);
+  }
+
+  // Interpolate in log space and retain the exact configured endpoints.
+  const double start = std::log(config.min_frequency);
+  const double step = (std::log(config.max_frequency) - start) /
+                      (config.num_samples - 1);
+  std::vector<double> frequencies(config.num_samples);
+  frequencies.front() = config.min_frequency;
+  for (std::size_t i = 1; i + 1 < frequencies.size(); ++i) {
+    frequencies[i] = std::exp(start + i * step);
+  }
+  frequencies.back() = config.max_frequency;
+  return frequencies;
+}
+
+double ResolveGainFactor(const NyquistDesign& design,
+                         const NyquistDesignConfig& config,
+                         const CompensatorConfig& network) {
+  const auto* search = std::get_if<GainSearchConfig>(&network.parameters);
+  double gain;
+  double peak;
+  try {
+    if (search) {
+      gain = design.FindGainForResonantPeak(
+          search->desired_peak, search->min_gain, search->max_gain,
+          config.max_frequency, config.num_samples, search->tolerance,
+          search->max_iterations);
+    } else {
+      gain = std::get<FixedGainConfig>(network.parameters).gain;
+    }
+    peak = design.CalculateResonantPeak(gain, config.max_frequency,
+                                       config.num_samples);
+    if (!std::isfinite(gain) || !std::isfinite(peak)) {
+      throw std::runtime_error("Nonfinite gain or resonant peak.");
+    }
+  } catch (const std::exception& error) {
+    throw std::runtime_error("Gain-factor network '" + network.name +
+                             "': " + error.what());
+  }
+
+  std::cout << "Network: " << network.name << "\nGain: " << gain
+            << "\nResonant peak: " << peak << '\n';
+  if (search) {
+    std::cout << "Target resonant peak: " << search->desired_peak << '\n';
+  }
+  return gain;
+}
+
+double ResolveNetworkGain(const NyquistDesign& design,
+                          const NyquistDesignConfig& config,
+                          const CompensatorConfig& network) {
+  if (config.compensation_type == CompensationType::kGainFactor) {
+    return ResolveGainFactor(design, config, network);
+  }
+
+  // The configured factors (s + zero)/(s + pole) have negative real roots.
+  std::cout << "Network: " << network.name << '\n';
+  if (const auto* single = std::get_if<SingleStageConfig>(&network.parameters)) {
+    std::cout << "Gain: " << single->gain << "\nZero: " << -single->stage.zero
+              << "\nPole: " << -single->stage.pole << '\n';
+    return single->gain;
+  }
+  const auto& stages = std::get<LeadLagConfig>(network.parameters);
+  std::cout << "Gain: " << stages.gain
+            << "\nLead zero: " << -stages.lead.zero
+            << "\nLead pole: " << -stages.lead.pole
+            << "\nLag zero: " << -stages.lag.zero
+            << "\nLag pole: " << -stages.lag.pole << '\n';
+  return stages.gain;
+}
+
+std::complex<double> EvaluateDesignResponse(
+    const NyquistDesign& design, CompensationType type,
+    const CompensatorConfig& network, double gain, double omega,
+    std::complex<double> original) {
+  switch (type) {
+    case CompensationType::kGainFactor:
+      return gain * original;
+    case CompensationType::kLead:
+    case CompensationType::kLag: {
+      const auto& stage = std::get<SingleStageConfig>(network.parameters).stage;
+      if (type == CompensationType::kLead) {
+        return design.CalculateLeadCompensatedResponse(
+            omega, gain, stage.zero, stage.pole);
+      }
+      return design.CalculateLagCompensatedResponse(
+          omega, gain, stage.zero, stage.pole);
+    }
+    case CompensationType::kLeadLag: {
+      const auto& stages = std::get<LeadLagConfig>(network.parameters);
+      return design.CalculateLagLeadCompensatedResponse(
+          omega, gain, stages.lead.zero, stages.lead.pole,
+          stages.lag.zero, stages.lag.pole);
+    }
+  }
+  throw std::invalid_argument("Unsupported Nyquist compensation type.");
+}
+
+void ExportNyquistDesign(const TransferFunction& system,
+                         const NyquistDesignConfig& config) {
+  constexpr int kPrecision = std::numeric_limits<double>::max_digits10;
+  const NyquistDesign design(system);
+  std::cout << std::setprecision(kPrecision);
+  if (config.compensation_type == CompensationType::kGainFactor) {
+    std::cout << "Resonant peak sampling: " << config.num_samples
+              << " linear samples from 0 to " << config.max_frequency << " rad/s\n";
+  }
+  std::cout << "CSV sweep: "
+            << (config.frequency_spacing == FrequencySpacing::kLinear
+                    ? "linear" : "logarithmic")
+            << " from " << config.min_frequency << " to " << config.max_frequency
+            << " rad/s\n";
+
+  // Resolve every search before opening the CSV so a failed search preserves
+  // any existing results. All networks share the same plant response.
+  std::vector<double> gains;
+  gains.reserve(config.compensators.size());
+  for (const auto& network : config.compensators) {
+    gains.push_back(ResolveNetworkGain(design, config, network));
+  }
+  const auto frequencies = GenerateDesignSweep(config);
+  const FrequencyResponse response(system, frequencies);
+  const auto& original = response.GetResponses();
+
+  std::ofstream output(config.output_file);
+  if (!output) {
+    throw std::runtime_error("Could not open output file: " + config.output_file);
+  }
+  output << std::setprecision(kPrecision)
+         << "network_index,network_name,gain,frequency,original_real,"
+            "original_imaginary,compensated_real,compensated_imaginary\n";
+  for (std::size_t i = 0; i < gains.size(); ++i) {
+    const auto& network = config.compensators[i];
+    for (std::size_t j = 0; j < frequencies.size(); ++j) {
+      const auto compensated = EvaluateDesignResponse(
+          design, config.compensation_type, network, gains[i], frequencies[j],
+          original[j]);
+      if (!std::isfinite(compensated.real()) ||
+          !std::isfinite(compensated.imag())) {
+        throw std::runtime_error("Nonfinite response for network: " + network.name);
+      }
+      // Double embedded quotes to keep each network name in one CSV field.
+      output << i + 1 << ',' << std::quoted(network.name, '"', '"') << ',' << gains[i]
+             << ',' << frequencies[j] << ',' << original[j].real() << ','
+             << original[j].imag() << ',' << compensated.real() << ','
+             << compensated.imag() << '\n';
+    }
+  }
+  output.close();
+  if (!output) {
+    throw std::runtime_error("Failed to write output file: " + config.output_file);
+  }
+  std::cout << "Nyquist design exported to: " << config.output_file << '\n';
+}
+
 void AnalyzeTransferFunction(const TransferFunction& system,
                              const TransferFunctionConfig& config) {
   std::cout << "System: " << config.name << '\n';
@@ -1083,6 +1243,9 @@ int main(int argc, char* argv[]) {
         }
         if (config.nyquist && config.nyquist->enabled) {
             ExportNyquistData(system, *config.nyquist);
+        }
+        if (config.nyquist_design && config.nyquist_design->enabled) {
+            ExportNyquistDesign(system, *config.nyquist_design);
         }
 
     } catch (const std::exception& error) {
