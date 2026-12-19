@@ -1,0 +1,32 @@
+{
+  "system": {
+    "name": "Nyquist gain-factor design",
+    "numerator": [10.0],
+    "denominator": [1.0, 6.0, 11.0, 6.0]
+  },
+  "analysis": {
+    "nyquist_design": {
+      "enabled": true,
+      "compensation_type": "gain_factor",
+      "min_frequency": 0,
+      "max_frequency": 100,
+      "num_samples": 10000,
+      "frequency_spacing": "linear",
+      "output_file": "output/nyquist_gain_factor_design.csv",
+      "compensators": [
+        {
+          "name": "Fixed gain",
+          "gain": 1
+        },
+        {
+          "name": "Target resonant peak",
+          "desired_peak": 1.25,
+          "min_gain": 0.1,
+          "max_gain": 4,
+          "tolerance": 0.000001,
+          "max_iterations": 100
+        }
+      ]
+    }
+  }
+}

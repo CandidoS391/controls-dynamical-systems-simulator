@@ -1,0 +1,44 @@
+{
+  "system": {
+    "name": "Nyquist lead-lag design",
+    "numerator": [10.0],
+    "denominator": [1.0, 6.0, 11.0, 6.0]
+  },
+  "analysis": {
+    "nyquist_design": {
+      "enabled": true,
+      "compensation_type": "lead_lag",
+      "min_frequency": 0.0001,
+      "max_frequency": 100,
+      "num_samples": 10000,
+      "frequency_spacing": "logarithmic",
+      "output_file": "output/nyquist_lag_lead_design.csv",
+      "compensators": [
+        {
+          "name": "Lead-lag 1",
+          "gain": 1,
+          "lead_zero": 1,
+          "lead_pole": 3,
+          "lag_zero": 0.4,
+          "lag_pole": 0.1
+        },
+        {
+          "name": "Lead-lag 2",
+          "gain": 1,
+          "lead_zero": 1,
+          "lead_pole": 5,
+          "lag_zero": 1,
+          "lag_pole": 0.5
+        },
+        {
+          "name": "Lead-lag 3",
+          "gain": 1,
+          "lead_zero": 0.5,
+          "lead_pole": 5,
+          "lag_zero": 2,
+          "lag_pole": 0.5
+        }
+      ]
+    }
+  }
+}

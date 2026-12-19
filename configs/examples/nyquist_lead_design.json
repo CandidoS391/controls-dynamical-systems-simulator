@@ -1,0 +1,26 @@
+{
+  "system": {
+    "name": "Nyquist lead design",
+    "numerator": [10.0],
+    "denominator": [1.0, 6.0, 11.0, 6.0]
+  },
+  "analysis": {
+    "nyquist_design": {
+      "enabled": true,
+      "compensation_type": "lead",
+      "min_frequency": 0,
+      "max_frequency": 100,
+      "num_samples": 10000,
+      "frequency_spacing": "linear",
+      "output_file": "output/nyquist_lead_design.csv",
+      "compensators": [
+        {
+          "name": "Lead",
+          "gain": 1,
+          "zero": 1,
+          "pole": 5
+        }
+      ]
+    }
+  }
+}

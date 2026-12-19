@@ -1,0 +1,38 @@
+{
+  "system": {
+    "name": "Nyquist lag design",
+    "numerator": [10.0],
+    "denominator": [1.0, 6.0, 11.0, 6.0]
+  },
+  "analysis": {
+    "nyquist_design": {
+      "enabled": true,
+      "compensation_type": "lag",
+      "min_frequency": 0.0001,
+      "max_frequency": 100,
+      "num_samples": 10000,
+      "frequency_spacing": "logarithmic",
+      "output_file": "output/nyquist_lag_design.csv",
+      "compensators": [
+        {
+          "name": "Lag 1",
+          "gain": 1,
+          "zero": 0.4,
+          "pole": 0.1
+        },
+        {
+          "name": "Lag 2",
+          "gain": 1,
+          "zero": 1,
+          "pole": 0.5
+        },
+        {
+          "name": "Lag 3",
+          "gain": 1,
+          "zero": 10,
+          "pole": 2
+        }
+      ]
+    }
+  }
+}

@@ -5,6 +5,8 @@ Toolkit. JSON keeps model parameters separate from C++ source in a readable,
 machine-parseable format. Pass a configuration file to the C++ executable to
 analyze a transfer function, export its frequency response, or run a Nyquist
 stability analysis. Both analyses can run on the same system in one invocation.
+The loader also validates [Nyquist design configurations](#nyquist-design)
+for four compensation methods.
 See the [project README](../README.md) for the broader project scope.
 
 ## Directory structure
@@ -15,7 +17,11 @@ configs/
 └── examples/
     ├── basic_transfer_function.json
     ├── frequency_response.json
-    └── nyquist_analysis.json
+    ├── nyquist_analysis.json
+    ├── nyquist_gain_factor_design.json
+    ├── nyquist_lead_design.json
+    ├── nyquist_lag_design.json
+    └── nyquist_lead_lag_design.json
 ```
 
 ## Transfer function format
@@ -152,6 +158,87 @@ metrics. The example has zero encirclements and a stable closed loop.
   gain margin. A missing gain crossover similarly affects the phase margin.
   The other crossover and the contour remain available.
 
+## Nyquist design
+
+Use `analysis.nyquist_design` to specify one compensation method and a shared
+frequency sweep for one or more named networks. All four examples use the
+same plant as the [Nyquist stability analysis](#nyquist-stability-analysis).
+
+**Current CLI behavior.** The executable validates the design settings and
+prints the uncompensated plant summary. It does not yet run the compensators
+or write the design CSV. The separate `analysis.nyquist` block controls
+stability analysis and its two exports.
+
+The [lead example](examples/nyquist_lead_design.json) specifies the
+compensator $C(s)=(s+1)/(s+5)$.
+
+```json
+{
+  "system": {
+    "name": "Nyquist lead design",
+    "numerator": [10.0],
+    "denominator": [1.0, 6.0, 11.0, 6.0]
+  },
+  "analysis": {
+    "nyquist_design": {
+      "enabled": true,
+      "compensation_type": "lead",
+      "min_frequency": 0,
+      "max_frequency": 100,
+      "num_samples": 10000,
+      "frequency_spacing": "linear",
+      "output_file": "output/nyquist_lead_design.csv",
+      "compensators": [
+        {"name": "Lead", "gain": 1, "zero": 1, "pole": 5}
+      ]
+    }
+  }
+}
+```
+
+### Shared settings
+
+The optional Boolean `enabled` defaults to `true` when the block is present.
+Omit the block or use `{"enabled": false}` to skip it. An enabled block
+requires every field below. All numerical parameters must be finite.
+
+| Field | Requirements |
+| --- | --- |
+| `compensation_type` | One of `gain_factor`, `lead`, `lag`, or `lead_lag`. |
+| `frequency_spacing` | Either `linear` or `logarithmic`. |
+| `min_frequency` | Lower bound in rad/s. Must be nonnegative for linear sweeps and strictly positive for logarithmic sweeps. |
+| `max_frequency` | Upper bound in rad/s, strictly greater than `min_frequency`. |
+| `num_samples` | Integer of at least 3 for gain-factor compensation or 2 for the other methods. |
+| `output_file` | Nonblank string specifying the intended CSV path. |
+| `compensators` | Nonempty array of objects. Each requires a nonblank string `name` and the parameters for the selected method. |
+
+### Compensation networks
+
+The loader preserves array order. Gains, zeros, and poles must be positive.
+For a stage $K(s+z)/(s+p)$, enter `gain` as $K$, `zero` as $z$, and `pole`
+as $p$. The corresponding roots are at $-z$ and $-p$.
+
+| Method and example | Required parameters per network |
+| --- | --- |
+| [Gain-factor](examples/nyquist_gain_factor_design.json) | A fixed `gain` or the five bisection parameters below. |
+| [Lead](examples/nyquist_lead_design.json) | `gain`, `zero`, `pole`, with `pole > zero`. |
+| [Lag](examples/nyquist_lag_design.json) | `gain`, `zero`, `pole`, with `zero > pole`. |
+| [Lead-lag](examples/nyquist_lead_lag_design.json) | One overall `gain`, with `lead_pole > lead_zero` and `lag_zero > lag_pole`. |
+
+The gain-factor example includes a fixed gain and a target resonant peak
+as separate networks. For a search, omit `gain` and specify a positive
+`desired_peak`, bounds satisfying `0 < min_gain < max_gain`, a positive
+`tolerance`, and an integer `max_iterations` of at least 1. Validation checks
+the parameter ranges. Whether the bounds bracket the desired peak depends
+on the plant and requires evaluating its response.
+
+To check a design file from the repository root, run
+
+```sh
+make -C cpp
+./cpp/simulation configs/examples/nyquist_lead_design.json
+```
+
 ## Running and plotting the examples
 
 Build and run from the repository root so that the example's relative output
@@ -195,8 +282,9 @@ $$
 
 `ConfigLoader::LoadSimulationConfig()` validates the JSON and returns a
 `SimulationConfig` with a required `TransferFunctionConfig` and optional
-`FrequencyResponseConfig` and `NyquistConfig` settings. The driver constructs
-one `TransferFunction` from the parsed coefficients and runs each enabled analysis.
+`FrequencyResponseConfig`, `NyquistConfig`, and `NyquistDesignConfig` settings.
+The driver constructs one `TransferFunction` from the parsed coefficients and
+runs the enabled frequency response and Nyquist stability analyses.
 
 The loader uses the header-only `nlohmann/json` library. The Makefile locates
 the headers through Homebrew's `nlohmann-json` formula. See the
