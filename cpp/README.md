@@ -3,7 +3,8 @@
 The C++ directory implements the numerical and engineering models of the
 Computational Systems and EM Toolkit. It provides time-domain simulation,
 transfer-function algebra, feedback analysis, and Nyquist analysis and design.
-Example drivers export numerical results as CSV for Python visualization.
+The command-line driver runs configured transfer-function analyses and exports
+numerical results as CSV for Python visualization.
 See the [root README](../README.md) for the broader mathematical background.
 
 ## Directory structure
@@ -138,11 +139,13 @@ not distinguished.
   $K(s+z)/(s+p)$: lead requires $p>z>0$, while lag requires $z>p>0$.
   The combined method multiplies both factors with a single gain.
 
-These are numerical estimates over finite contours or frequency ranges. Results
-depend on sampling and tolerances; crossover searches report the first detected
-crossing and throw when none is found. The resonant-peak gain search assumes an
-increasing peak over the selected gain bracket. The higher-degree root iterator
-returns its final estimates even if its iteration limit is reached.
+These numerical estimates depend on the sampled frequency range and tolerances.
+`NyquistAnalysis` reports the first detected crossover of each kind and throws
+`CrossoverNotFound` for a missing crossover. The executable handles each missing
+crossover independently and still exports the contour and available metrics.
+The resonant-peak gain search assumes an increasing peak over the selected gain
+bracket. The higher-degree root iterator returns its final estimates even if its
+iteration limit is reached.
 
 ## Component relationships
 
@@ -160,6 +163,14 @@ them, and frequency/Nyquist classes evaluate them. `RouthTable` instead takes
 polynomial coefficients directly. There is no automatic conversion between the
 physical `DynamicalSystem` models and transfer functions.
 
+`ConfigLoader` uses `nlohmann/json` to parse and validate the transfer-function
+coefficients and optional analysis blocks. It returns a `SimulationConfig`
+with a `TransferFunctionConfig` and optional `FrequencyResponseConfig`,
+`NyquistConfig`, and `NyquistDesignConfig` settings. The entry point constructs
+the plant from the validated coefficients and passes it to each enabled
+analysis. The numerical classes work with C++ values, independent of JSON.
+See the [configuration guide](../configs/README.md) for field requirements.
+
 ## Compilation and Execution
 
 The build requires Make, a C++17 compiler (default `g++`), and the
@@ -175,7 +186,9 @@ make -C cpp
 ```
 
 Alternatively, build and run in one command from the repository root.
-The `run` target executes inside `cpp/`, so relative paths in `CONFIG` start there.
+The `run` target executes inside `cpp/`, so relative configuration and export
+paths start there. Run the analysis examples from the repository root because
+their CSV paths start with `output/`.
 
 ```sh
 make -C cpp run CONFIG=../configs/examples/basic_transfer_function.json
@@ -183,7 +196,9 @@ make -C cpp run CONFIG=../configs/examples/basic_transfer_function.json
 
 The executable prints the system name, poles, zeros, stability, system type,
 and DC gain. It exits with code `0` on success, `1` if loading or analysis
-fails, or `2` if the argument list is invalid. The default run writes no CSV files.
+fails, or `2` if the argument list is invalid. The basic example prints only the
+system summary. A configuration can enable frequency response, Nyquist stability
+analysis, and Nyquist design in the same run.
 
 Use `make -C cpp CXX=clang++` to select Clang. After editing headers, run
 `make -C cpp clean` followed by `make -C cpp` because the Makefile does not
@@ -191,27 +206,42 @@ track header dependencies.
 
 ## Data export and visualization
 
-Drivers use `std::ofstream` to write CSV headers and numerical samples. Existing
-export routines cover time histories, pole/zero coordinates, frequency responses,
-Nyquist contour mappings and margins, and lead/lag/lead-lag design comparisons.
-Complex values are exported as separate real and imaginary columns. Frequency
-columns represent angular frequency; the general frequency-response CSV stores
-phase in radians, while the Nyquist metrics CSV stores phase margin in degrees.
+The command-line analyses export CSVs to the paths specified in the JSON.
+Relative paths resolve from the working directory, and parent directories must
+exist. Exports replace files at their destination paths. Complex values use
+separate real and imaginary columns, and frequency is in rad/s.
 
-The active exporter writes `../output/nyquist_lag_lead_design.csv` relative to the
-process working directory, replacing an existing file with that name. Run the
-executable from `cpp/` so this resolves to the repository's `output/` directory,
-which must already exist. Exporters do not create directories. Older decay and
-harmonic-oscillator drivers instead use `output/...`, so their paths need to be
-considered when selecting those examples.
+| Analysis | Example in `configs/examples/` | CSV output |
+| --- | --- | --- |
+| Frequency response | `frequency_response.json` | Sampled complex response, magnitude, and phase in radians |
+| Nyquist stability | `nyquist_analysis.json` | Contour coordinates and a separate metrics CSV with crossover data, linear gain margin, and phase margin in degrees. Missing crossover metrics are recorded as `NaN`. |
+| Gain-factor design | `nyquist_gain_factor_design.json` | Original and gain-scaled responses for fixed or searched gains |
+| Lead design | `nyquist_lead_design.json` | Original and lead-compensated responses |
+| Lag design | `nyquist_lag_design.json` | Original and lag-compensated responses |
+| Lead-lag design | `nyquist_lead_lag_design.json` | Original and lead-lag-compensated responses |
 
-Python plotting is a separate step. For example, from the repository root, with
-the plotting script's Python dependencies available:
+Each enabled Nyquist design selects one compensation method and can compare
+multiple named networks on the same linear or logarithmic sweep.
+`ExportNyquistDesign()` writes one row per network and frequency, with a
+one-based network index, name, applied gain, angular frequency, and both complex
+responses. It reports pole and zero locations for lead, lag, and lead-lag.
+For gain-factor designs, the driver reports the achieved resonant peak and the
+target when supplied. The peak calculation and bisection use a separate linear
+sweep from zero to `max_frequency` with `num_samples`, even when the exported
+sweep is logarithmic or starts above zero.
+
+Time-domain and pole-zero exports remain available through standalone routines
+in `main.cc`. The JSON entry point does not dispatch to those routines.
+
+From the repository root, generate a lead-lag CSV and render its figure with
+Python and Matplotlib.
 
 ```sh
-python3 python/plotting/nyquist_lag_lead_design_plot.py
+mkdir -p output
+./cpp/simulation configs/examples/nyquist_lead_lag_design.json
+python3 python/plotting/nyquist_lag_lead_design_plot.py --no-show
 ```
 
-This script reads the lead-lag CSV and saves
-`output/nyquist_lag_lead_design.png`. C++ execution does not launch Python or
-generate plots itself.
+See the [Python guide](../python/README.md#plot-nyquist-compensation-designs)
+for plotting options and the [output guide](../output/README.md) for the CSV
+schema and tracked figures.
