@@ -231,6 +231,159 @@ void ConfigLoader::ValidateNyquistConfig(const NyquistConfig& config) {
   }
 }
 
+namespace {
+
+std::string ReadNonemptyString(const nlohmann::json& data, const char* key) {
+  const auto& value = data.at(key);
+  if (!value.is_string() ||
+      value.get_ref<const std::string&>().find_first_not_of(" \t\r\n") ==
+          std::string::npos) {
+    throw std::invalid_argument(std::string(key) + " must be a nonempty string.");
+  }
+  return value.get<std::string>();
+}
+
+double ReadFiniteNumber(const nlohmann::json& data, const char* key) {
+  const auto& value = data.at(key);
+  if (!value.is_number() || !std::isfinite(value.get<double>())) {
+    throw std::invalid_argument(std::string(key) + " must be a finite number.");
+  }
+  return value.get<double>();
+}
+
+double ReadPositiveNumber(const nlohmann::json& data, const char* key) {
+  const double value = ReadFiniteNumber(data, key);
+  if (value <= 0.0) {
+    throw std::invalid_argument(std::string(key) + " must be positive.");
+  }
+  return value;
+}
+
+std::size_t ReadCount(const nlohmann::json& data, const char* key,
+                      std::size_t minimum) {
+  const auto& value = data.at(key);
+  // Check the sign before converting to avoid wrapping a negative count.
+  if (!value.is_number_integer() ||
+      (!value.is_number_unsigned() && value.get<long long>() < 0) ||
+      value.get<unsigned long long>() < minimum) {
+    throw std::invalid_argument(std::string(key) + " must be an integer >= " +
+                                std::to_string(minimum) + ".");
+  }
+  const auto count = value.get<unsigned long long>();
+  if (count > std::numeric_limits<std::size_t>::max()) {
+    throw std::invalid_argument(std::string(key) + " exceeds the supported range.");
+  }
+  return static_cast<std::size_t>(count);
+}
+
+CompensationType ParseCompensationType(const std::string& type) {
+  if (type == "gain_factor") return CompensationType::kGainFactor;
+  if (type == "lead") return CompensationType::kLead;
+  if (type == "lag") return CompensationType::kLag;
+  if (type == "lead_lag") return CompensationType::kLeadLag;
+  throw std::invalid_argument("Unsupported compensation_type: " + type);
+}
+
+// Single-stage networks and the two halves of a lead-lag network share
+// the same pole and zero ordering rules.
+PoleZeroConfig ReadStage(const nlohmann::json& data, CompensationType type,
+                         const char* zero_key, const char* pole_key) {
+  const double zero = ReadPositiveNumber(data, zero_key);
+  const double pole = ReadPositiveNumber(data, pole_key);
+  if (type == CompensationType::kLead && pole <= zero) {
+    throw std::invalid_argument("Lead pole must exceed lead zero.");
+  }
+  if (type == CompensationType::kLag && zero <= pole) {
+    throw std::invalid_argument("Lag zero must exceed lag pole.");
+  }
+  return {zero, pole};
+}
+
+CompensatorConfig ParseCompensator(const nlohmann::json& data,
+                                   CompensationType type) {
+  if (!data.is_object()) {
+    throw std::invalid_argument("Each compensator must be an object.");
+  }
+  const auto name = ReadNonemptyString(data, "name");
+  if (type == CompensationType::kGainFactor) {
+    if (data.contains("gain")) {
+      if (data.contains("desired_peak") || data.contains("min_gain") ||
+          data.contains("max_gain") || data.contains("tolerance") ||
+          data.contains("max_iterations")) {
+        throw std::invalid_argument("Fixed gain and gain search are exclusive.");
+      }
+      return {name, FixedGainConfig{ReadPositiveNumber(data, "gain")}};
+    }
+
+    GainSearchConfig search{ReadPositiveNumber(data, "desired_peak"),
+                            ReadPositiveNumber(data, "min_gain"),
+                            ReadPositiveNumber(data, "max_gain"),
+                            ReadPositiveNumber(data, "tolerance"),
+                            ReadCount(data, "max_iterations", 1)};
+    if (search.max_gain <= search.min_gain) {
+      throw std::invalid_argument("max_gain must exceed min_gain.");
+    }
+    return {name, search};
+  }
+
+  const double gain = ReadPositiveNumber(data, "gain");
+  if (type == CompensationType::kLeadLag) {
+    const auto lead = ReadStage(data, CompensationType::kLead, "lead_zero",
+                                "lead_pole");
+    const auto lag = ReadStage(data, CompensationType::kLag, "lag_zero",
+                               "lag_pole");
+    return {name, LeadLagConfig{gain, lead, lag}};
+  }
+  return {name, SingleStageConfig{gain, ReadStage(data, type, "zero", "pole")}};
+}
+
+}  // namespace
+
+NyquistDesignConfig ConfigLoader::ParseNyquistDesignConfig(
+    const nlohmann::json& analysis) {
+  const auto& data = analysis.at("nyquist_design");
+  if (!data.is_object()) {
+    throw std::invalid_argument("nyquist_design must be an object.");
+  }
+  NyquistDesignConfig config;
+  config.enabled = data.value("enabled", true);
+  if (!config.enabled) {
+    return config;
+  }
+
+  config.compensation_type =
+      ParseCompensationType(ReadNonemptyString(data, "compensation_type"));
+  config.min_frequency = ReadFiniteNumber(data, "min_frequency");
+  config.max_frequency = ReadFiniteNumber(data, "max_frequency");
+  if (config.min_frequency < 0 || config.max_frequency <= config.min_frequency) {
+    throw std::invalid_argument("Require 0 <= min_frequency < max_frequency.");
+  }
+  const auto spacing = ReadNonemptyString(data, "frequency_spacing");
+  if (spacing == "logarithmic") {
+    config.frequency_spacing = FrequencySpacing::kLogarithmic;
+    if (config.min_frequency == 0) {
+      throw std::invalid_argument("Logarithmic sweeps require min_frequency > 0.");
+    }
+  } else if (spacing != "linear") {
+    throw std::invalid_argument("Unsupported frequency_spacing: " + spacing);
+  }
+
+  // CalculateResonantPeak requires more than two samples.
+  config.num_samples = ReadCount(
+      data, "num_samples",
+      config.compensation_type == CompensationType::kGainFactor ? 3 : 2);
+  config.output_file = ReadNonemptyString(data, "output_file");
+  const auto& networks = data.at("compensators");
+  if (!networks.is_array() || networks.empty()) {
+    throw std::invalid_argument("compensators must be a nonempty array.");
+  }
+  for (const auto& network : networks) {
+    config.compensators.push_back(
+        ParseCompensator(network, config.compensation_type));
+  }
+  return config;
+}
+
 SimulationConfig ConfigLoader::LoadSimulationConfig(
     const std::string& filename) {
 
@@ -255,6 +408,9 @@ SimulationConfig ConfigLoader::LoadSimulationConfig(
         }
         if (analysis.contains("nyquist")) {
             config.nyquist = ParseNyquistConfig(analysis);
+        }
+        if (analysis.contains("nyquist_design")) {
+            config.nyquist_design = ParseNyquistDesignConfig(analysis);
         }
     }
 
