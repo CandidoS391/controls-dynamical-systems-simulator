@@ -1,0 +1,20 @@
+{
+  "system": {
+    "name": "Basic Feedback System",
+    "numerator": [2.0],
+    "denominator": [1.0, 2.0]
+  },
+  "analysis": {
+    "feedback_system": {
+      "enabled": true,
+      "feedback_path": {
+        "numerator": [1.0],
+        "denominator": [1.0]
+      },
+      "desired_transfer_function": {
+        "numerator": [1.0],
+        "denominator": [1.0]
+      }
+    }
+  }
+}

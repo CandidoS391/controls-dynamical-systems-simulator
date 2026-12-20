@@ -3,10 +3,9 @@
 This directory holds example JSON inputs for the Computational Systems and EM
 Toolkit. JSON keeps model parameters separate from C++ source in a readable,
 machine-parseable format. Pass a configuration file to the C++ executable to
-analyze a transfer function, export its frequency response, or run a Nyquist
-stability analysis. Both analyses can run on the same system in one invocation.
-The loader also validates [Nyquist design configurations](#nyquist-design)
-for four compensation methods.
+analyze a transfer function and run any enabled frequency response, Nyquist
+stability, and [Nyquist design](#nyquist-design) analyses in one invocation.
+The loader also supports [feedback system settings](#feedback-system).
 See the [project README](../README.md) for the broader project scope.
 
 ## Directory structure
@@ -16,6 +15,7 @@ configs/
 ├── README.md
 └── examples/
     ├── basic_transfer_function.json
+    ├── basic_feedback_system.json
     ├── frequency_response.json
     ├── nyquist_analysis.json
     ├── nyquist_gain_factor_design.json
@@ -38,7 +38,8 @@ Following the C++ `TransferFunction` convention, coefficients are listed in
 descending powers of $s$. An array of length $n+1$ starts with the coefficient
 of $s^n$ and ends with the constant term. Include zero coefficients for missing
 intermediate powers. Both arrays must be nonempty and contain finite numbers.
-The first denominator coefficient must be nonzero.
+The first denominator coefficient must be nonzero. A zero numerator is valid
+and can be represented as `[0]`.
 
 ## Basic transfer function example
 
@@ -62,6 +63,37 @@ $$
 The executable prints the system name, poles ($-1$ and $-2$), finite zeros
 (none), stability (stable), system type (0), and DC gain (0.5). This example
 produces console output only.
+
+## Feedback system
+
+Place `feedback_system` inside `analysis`. The top-level `system` supplies the
+forward path $G(s)$. The [basic feedback example](examples/basic_feedback_system.json)
+uses $G(s)=2/(s+2)$, a unity feedback path $H(s)=1$, and a desired transfer
+function $T_d(s)=1$.
+
+| Field | JSON type | Meaning |
+| --- | --- | --- |
+| `enabled` | Boolean | Defaults to `true` when the block is present. |
+| `feedback_path` | Object | Required when enabled. Defines $H(s)$. |
+| `desired_transfer_function` | Object | Required when enabled. Defines $T_d(s)$. |
+
+Both nested transfer functions require `numerator` and `denominator` arrays
+and follow the [same coefficient rules](#transfer-function-format) as the
+top-level system. Each nested object can include a nonempty `name`. When
+omitted, the loader uses the field name as its label. Omit the whole block
+to leave feedback unconfigured, or set `"enabled": false` to skip path
+validation. Feedback settings can appear alongside the other analysis blocks.
+
+From the repository root, build and load the example.
+
+```sh
+make -C cpp
+./cpp/simulation configs/examples/basic_feedback_system.json
+```
+
+The CLI validates both paths and prints the forward plant summary. Running
+closed-loop analysis from this configuration is pending integration in
+`main.cc`. The example currently produces console output only.
 
 ## Frequency response format
 
@@ -164,10 +196,9 @@ Use `analysis.nyquist_design` to specify one compensation method and a shared
 frequency sweep for one or more named networks. All four examples use the
 same plant as the [Nyquist stability analysis](#nyquist-stability-analysis).
 
-**Current CLI behavior.** The executable validates the design settings and
-prints the uncompensated plant summary. It does not yet run the compensators
-or write the design CSV. The separate `analysis.nyquist` block controls
-stability analysis and its two exports.
+The executable evaluates each configured compensator and writes the original
+and compensated responses to `output_file`. The separate `analysis.nyquist`
+block controls stability analysis and its two exports.
 
 The [lead example](examples/nyquist_lead_design.json) specifies the
 compensator $C(s)=(s+1)/(s+5)$.
@@ -232,10 +263,11 @@ as separate networks. For a search, omit `gain` and specify a positive
 the parameter ranges. Whether the bounds bracket the desired peak depends
 on the plant and requires evaluating its response.
 
-To check a design file from the repository root, run
+To generate the lead design CSV from the repository root, run
 
 ```sh
 make -C cpp
+mkdir -p output
 ./cpp/simulation configs/examples/nyquist_lead_design.json
 ```
 
@@ -282,9 +314,11 @@ $$
 
 `ConfigLoader::LoadSimulationConfig()` validates the JSON and returns a
 `SimulationConfig` with a required `TransferFunctionConfig` and optional
-`FrequencyResponseConfig`, `NyquistConfig`, and `NyquistDesignConfig` settings.
-The driver constructs one `TransferFunction` from the parsed coefficients and
-runs the enabled frequency response and Nyquist stability analyses.
+`FrequencyResponseConfig`, `NyquistConfig`, `NyquistDesignConfig`, and
+`FeedbackSystemConfig` settings. The driver constructs one `TransferFunction`
+from the parsed coefficients and runs the enabled frequency response, Nyquist
+stability, and Nyquist design analyses. Feedback settings are available to C++
+callers through the loader.
 
 The loader uses the header-only `nlohmann/json` library. The Makefile locates
 the headers through Homebrew's `nlohmann-json` formula. See the
