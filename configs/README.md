@@ -4,8 +4,10 @@ This directory holds example JSON inputs for the Computational Systems and EM
 Toolkit. JSON keeps model parameters separate from C++ source in a readable,
 machine-parseable format. Pass a configuration file to the C++ executable to
 analyze a transfer function and run any enabled frequency response, Nyquist
-stability, and [Nyquist design](#nyquist-design) analyses in one invocation.
-The loader also supports [feedback system settings](#feedback-system).
+stability, [Nyquist design](#nyquist-design), [feedback system](#feedback-system),
+and [parameter sensitivity](#parameter-sensitivity) analyses in one invocation.
+The feedback and sensitivity examples require an executable built with those
+analysis features.
 See the [project README](../README.md) for the broader project scope.
 
 ## Directory structure
@@ -16,12 +18,14 @@ configs/
 └── examples/
     ├── basic_transfer_function.json
     ├── basic_feedback_system.json
+    ├── feedback_parameter_sensitivity.json
     ├── frequency_response.json
     ├── nyquist_analysis.json
     ├── nyquist_gain_factor_design.json
     ├── nyquist_lead_design.json
     ├── nyquist_lag_design.json
-    └── nyquist_lead_lag_design.json
+    ├── nyquist_lead_lag_design.json
+    └── parameter_sensitivity.json
 ```
 
 ## Transfer function format
@@ -76,6 +80,7 @@ function $T_d(s)=1$.
 | `enabled` | Boolean | Defaults to `true` when the block is present. |
 | `feedback_path` | Object | Required when enabled. Defines $H(s)$. |
 | `desired_transfer_function` | Object | Required when enabled. Defines $T_d(s)$. |
+| `parameter_sensitivity` | Object | Optional [shared-parameter analysis](#combined-feedback-parameter-sensitivity) for the forward and feedback paths. |
 
 Both nested transfer functions require `numerator` and `denominator` arrays
 and follow the [same coefficient rules](#transfer-function-format) as the
@@ -91,9 +96,70 @@ make -C cpp
 ./cpp/simulation configs/examples/basic_feedback_system.json
 ```
 
-The CLI validates both paths and prints the forward plant summary. Running
-closed-loop analysis from this configuration is pending integration in
-`main.cc`. The example currently produces console output only.
+The CLI prints the forward plant summary, the loop and closed-loop transfer
+functions, the transfer error, and the closed-loop poles, zeros, stability,
+and DC gain when finite. It also reports the step, ramp, and parabolic constants
+derived from $E=T_d-T$ and the normalized forward-path and feedback-path
+sensitivities. The feedback analysis writes its results to the console.
+
+### Combined feedback parameter sensitivity
+
+Add `parameter_sensitivity` inside `analysis.feedback_system`. Set one
+`k_parameter` for the entire block and include `forward_path`, `feedback_path`,
+or both. Here each supplied path is a model with `a_1` through `a_4` using the
+[polynomial format](#parameter-sensitivity) below. A path omitted from this
+block is held fixed and contributes zero when the closed-loop response is
+nonzero. Set `"enabled": false` to skip this block while keeping the other
+feedback results.
+
+At the nominal value of $k$, the forward model must match the top-level
+`system`, and the feedback model must match the enclosing feedback path
+`analysis.feedback_system.feedback_path`. The loader compares the transfer
+functions algebraically, so equivalent common factors and coefficient scaling
+are accepted within numerical tolerance.
+
+The [combined example](examples/feedback_parameter_sensitivity.json) uses
+$G(s,k)=k/(s+1)$ and $H(s,k)=k$ at $k=1$. From the repository root, run
+
+```sh
+make -C cpp
+./cpp/simulation configs/examples/feedback_parameter_sensitivity.json
+```
+
+The forward and feedback contributions are $(s+1)/(s+2)$ and $-1/(s+2)$, giving
+a combined sensitivity of $s/(s+2)$. The CLI reports undefined normalized
+results where applicable, including for an identically zero closed-loop
+response or an identically zero nominal feedback path that is parameterized.
+
+## Parameter sensitivity
+
+Use `analysis.sensitivity` for an independent transfer function
+
+$$
+T(s,k)=\frac{A_1(s)+kA_2(s)}{A_3(s)+kA_4(s)}.
+$$
+
+| Field | Meaning |
+| --- | --- |
+| `enabled` | Optional Boolean. Defaults to `true` when the block is present. |
+| `k_parameter` | Required finite real number giving the nominal value of $k$. |
+| `a_1`, `a_2`, `a_3`, `a_4` | Required nonempty arrays of finite coefficients in descending powers of $s$. Use `[0]` for a zero polynomial. |
+
+The combined denominator $A_3+kA_4$ must be nonzero at the nominal parameter.
+The top-level `system` remains required and describes a separately specified
+plant. The executable prints the nominal $T(s,k)$ and its normalized sensitivity
+$(k/T)\,\partial T/\partial k$. A zero nominal transfer function makes this
+sensitivity undefined. Omit the block or set `"enabled": false` to skip it.
+
+The [parameter sensitivity example](examples/parameter_sensitivity.json) uses
+$T(s,k)=1/(s+k)$ at $k=2$. From the repository root, run
+
+```sh
+make -C cpp
+./cpp/simulation configs/examples/parameter_sensitivity.json
+```
+
+The expected sensitivity is $-2/(s+2)$. This analysis writes to the console.
 
 ## Frequency response format
 
@@ -315,10 +381,9 @@ $$
 `ConfigLoader::LoadSimulationConfig()` validates the JSON and returns a
 `SimulationConfig` with a required `TransferFunctionConfig` and optional
 `FrequencyResponseConfig`, `NyquistConfig`, `NyquistDesignConfig`, and
-`FeedbackSystemConfig` settings. The driver constructs one `TransferFunction`
-from the parsed coefficients and runs the enabled frequency response, Nyquist
-stability, and Nyquist design analyses. Feedback settings are available to C++
-callers through the loader.
+`FeedbackSystemConfig` and `SensitivityConfig` settings. The driver constructs
+the plant from `system`, creates the separate parameterized models where
+configured, and runs the enabled analyses.
 
 The loader uses the header-only `nlohmann/json` library. The Makefile locates
 the headers through Homebrew's `nlohmann-json` formula. See the
