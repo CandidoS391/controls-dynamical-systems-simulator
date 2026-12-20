@@ -83,6 +83,17 @@ size_t TransferFunction::CountTrailingZeros(const std::vector<double>& coefficie
       break;
   }
 
+  // If the whole polynomial is below the tolerance, use exact zeros to
+  // preserve the order of a small but nonzero polynomial.
+  if (count == coefficients.size()) {
+    count = 0;
+    for (auto coefficient = coefficients.rbegin();
+         coefficient != coefficients.rend() && *coefficient == 0.0;
+         ++coefficient) {
+      ++count;
+    }
+  }
+
   return count;
 }
 

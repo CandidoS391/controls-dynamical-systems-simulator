@@ -87,12 +87,48 @@ struct NyquistDesignConfig {
   std::vector<CompensatorConfig> compensators;
 };
 
+// Polynomials for (A_1 + k A_2) / (A_3 + k A_4).
+struct SensitivityPolynomials {
+  std::vector<double> a_1;
+  std::vector<double> a_2;
+  std::vector<double> a_3;
+  std::vector<double> a_4;
+};
+
+// An omitted path is held fixed while varying the shared parameter.
+struct FeedbackParameterSensitivityConfig {
+  bool enabled = true;
+  double k_parameter = 0.0;
+  std::optional<SensitivityPolynomials> forward_path;
+  std::optional<SensitivityPolynomials> feedback_path;
+};
+
+// The top-level system supplies the forward path for this analysis.
+struct FeedbackSystemConfig {
+  bool enabled = true;
+  TransferFunctionConfig feedback_path;
+  TransferFunctionConfig desired_transfer_function;
+  std::optional<FeedbackParameterSensitivityConfig> parameter_sensitivity;
+};
+
+// Independent model T(s, k) = (A_1 + k A_2) / (A_3 + k A_4).
+struct SensitivityConfig {
+  bool enabled = true;
+  double k_parameter = 0.0;
+  std::vector<double> a_1;
+  std::vector<double> a_2;
+  std::vector<double> a_3;
+  std::vector<double> a_4;
+};
+
 // Each optional analysis can be omitted or explicitly disabled.
 struct SimulationConfig {
     TransferFunctionConfig system;
     std::optional<FrequencyResponseConfig> frequency_response;
     std::optional<NyquistConfig> nyquist;
     std::optional<NyquistDesignConfig> nyquist_design;
+    std::optional<FeedbackSystemConfig> feedback_system;
+    std::optional<SensitivityConfig> sensitivity;
 };
 
 class ConfigLoader {
@@ -102,8 +138,9 @@ class ConfigLoader {
     // Check for a nonempty name and nonempty, finite coefficient arrays.
     // The leading denominator coefficient must also be nonzero.
     static void ValidateTransferFunctionConfig(const TransferFunctionConfig& config);
-    // Extract and validate the system from an already parsed JSON document.
-    static TransferFunctionConfig ParseTransferFunctionConfig(const nlohmann::json& json_data);
+    // Parse a transfer function object. A supplied default makes its name optional.
+    static TransferFunctionConfig ParseTransferFunctionConfig(
+        const nlohmann::json& data, const char* default_name = nullptr);
     // Read the frequency response settings and apply defaults where supported.
     static FrequencyResponseConfig ParseFrequencyResponseConfig(const nlohmann::json& analysis);
     // Check the frequency bounds, sample count, and output path.
@@ -113,6 +150,12 @@ class ConfigLoader {
     static void ValidateNyquistConfig(const NyquistConfig& config);
     // Validate the shared sweep and each named network in input order.
     static NyquistDesignConfig ParseNyquistDesignConfig(
+        const nlohmann::json& analysis);
+    // Read both auxiliary transfer functions for an enabled feedback analysis.
+    static FeedbackSystemConfig ParseFeedbackSystemConfig(
+        const nlohmann::json& analysis, const TransferFunctionConfig& system);
+    // Validate the independent model at the specified nominal parameter.
+    static SensitivityConfig ParseSensitivityConfig(
         const nlohmann::json& analysis);
   public:
     // Extract the name, numerator, and denominator from the JSON system object.

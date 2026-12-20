@@ -1222,6 +1222,259 @@ void AnalyzeTransferFunction(const TransferFunction& system,
   std::cout << "DC gain: " << dc_gain << '\n';
 }
 
+bool IsZeroPolynomial(const std::vector<double>& coefficients) {
+  return std::all_of(coefficients.begin(), coefficients.end(),
+                     [](double coefficient) { return coefficient == 0.0; });
+}
+
+void CheckFiniteCoefficients(const TransferFunction& system) {
+  const auto finite = [](const std::vector<double>& coefficients) {
+    return std::all_of(coefficients.begin(), coefficients.end(),
+                       [](double value) { return std::isfinite(value); });
+  };
+  if (!finite(system.GetNumerator()) || !finite(system.GetDenominator())) {
+    throw std::runtime_error("Transfer function coefficients are nonfinite.");
+  }
+}
+
+TransferFunction GetClosedLoopCharacteristicForm(
+    const TransferFunction& forward, const TransferFunction& feedback_path,
+    const TransferFunction& loop) {
+  if (IsZeroPolynomial(forward.GetNumerator())) {
+    return TransferFunction({0.0}, {1.0});
+  }
+  if (IsZeroPolynomial(feedback_path.GetNumerator())) {
+    return forward;
+  }
+
+  // With G = N_G/D_G and H = N_H/D_H, the denominator of L/(1 + L)
+  // is also the characteristic denominator of T = G/(1 + L).
+  // Its numerator N_G D_H omits the redundant D_G from the division.
+  const TransferFunction closed_loop_ratio = loop.Feedback();
+  const TransferFunction numerator = forward.Series(
+      TransferFunction(feedback_path.GetDenominator(), {1.0}));
+  return TransferFunction(numerator.GetNumerator(),
+                          closed_loop_ratio.GetDenominator());
+}
+
+std::optional<double> GetFiniteDcGain(const TransferFunction& system) {
+  const auto numerator = system.GetNumerator();
+  const auto denominator = system.GetDenominator();
+  const auto nonzero = [](double coefficient) { return coefficient != 0.0; };
+  const auto numerator_term =
+      std::find_if(numerator.rbegin(), numerator.rend(), nonzero);
+  const auto denominator_term =
+      std::find_if(denominator.rbegin(), denominator.rend(), nonzero);
+  if (denominator_term == denominator.rend()) {
+    return std::nullopt;
+  }
+  if (numerator_term == numerator.rend()) {
+    return 0.0;
+  }
+
+  // Compare the lowest nonzero powers of s to take the limit at the origin.
+  const auto numerator_power = numerator_term - numerator.rbegin();
+  const auto denominator_power = denominator_term - denominator.rbegin();
+  if (numerator_power > denominator_power) {
+    return 0.0;
+  }
+  if (numerator_power < denominator_power) {
+    return std::nullopt;
+  }
+  const double gain = *numerator_term / *denominator_term;
+  return std::isfinite(gain) ? std::optional<double>(gain) : std::nullopt;
+}
+
+void AnalyzeFeedbackParameterSensitivity(
+    const FeedbackSystem& feedback, const TransferFunction& closed_loop,
+    const FeedbackParameterSensitivityConfig& config) {
+  const auto make_model = [&config](
+      const std::optional<SensitivityPolynomials>& polynomials)
+      -> std::optional<SensitivityAnalysis> {
+    if (!polynomials) {
+      return std::nullopt;
+    }
+    return SensitivityAnalysis(polynomials->a_1, polynomials->a_2,
+                               polynomials->a_3, polynomials->a_4,
+                               config.k_parameter);
+  };
+  const auto forward_model = make_model(config.forward_path);
+  const auto feedback_model = make_model(config.feedback_path);
+
+  const bool zero_response = IsZeroPolynomial(closed_loop.GetNumerator());
+  const bool zero_feedback =
+      IsZeroPolynomial(feedback.GetFeedbackPath().GetNumerator());
+  std::optional<TransferFunction> forward_contribution;
+  std::optional<TransferFunction> feedback_contribution;
+  std::optional<TransferFunction> combined;
+  if (!zero_response) {
+    const TransferFunction zero({0.0}, {1.0});
+    forward_contribution = forward_model
+        ? feedback.GetForwardParameterSensitivity(*forward_model) : zero;
+    if (!feedback_model) {
+      feedback_contribution = zero;
+    } else if (!zero_feedback) {
+      feedback_contribution =
+          feedback.GetFeedbackParameterSensitivity(*feedback_model);
+    }
+    if (feedback_contribution) {
+      if (forward_model && feedback_model) {
+        combined = feedback.GetCombinedParameterSensitivity(*forward_model,
+                                                             *feedback_model);
+      } else {
+        combined = forward_model ? forward_contribution : feedback_contribution;
+      }
+    }
+  }
+
+  const auto print_contribution = [](
+      const char* label, const std::optional<TransferFunction>& contribution) {
+    std::cout << label << '\n';
+    if (contribution) {
+      CheckFiniteCoefficients(*contribution);
+      contribution->Print();
+    } else {
+      std::cout << "Undefined\n";
+    }
+  };
+  std::cout << "Closed-loop parameter sensitivity\n"
+            << "Nominal parameter k: " << config.k_parameter << '\n';
+  if (zero_response) {
+    std::cout << "The nominal closed-loop response is identically zero.\n";
+  } else if (feedback_model && zero_feedback) {
+    std::cout << "The parameterized feedback path is identically zero at "
+                 "the nominal parameter. Its normalized sensitivity is "
+                 "undefined.\n";
+  }
+  print_contribution("Forward contribution", forward_contribution);
+  print_contribution("Feedback contribution", feedback_contribution);
+  print_contribution("Combined parameter sensitivity", combined);
+}
+
+void AnalyzeFeedbackSystem(const TransferFunction& forward,
+                           const FeedbackSystemConfig& config) {
+  const TransferFunction feedback_path(config.feedback_path.numerator,
+                                       config.feedback_path.denominator);
+  const TransferFunction desired(config.desired_transfer_function.numerator,
+                                 config.desired_transfer_function.denominator);
+  const FeedbackSystem feedback(forward, feedback_path, desired);
+
+  const TransferFunction loop = feedback.GetLoopTransferFunction();
+  const TransferFunction closed_loop = feedback.GetClosedLoopTransferFunction();
+  const TransferFunction error = feedback.GetTransferError();
+  const TransferFunction forward_sensitivity =
+      feedback.GetForwardPathSensitivity();
+  const TransferFunction feedback_sensitivity =
+      feedback.GetFeedbackPathSensitivity();
+  const TransferFunction characteristic =
+      GetClosedLoopCharacteristicForm(forward, feedback_path, loop);
+  for (const auto* system : {&loop, &closed_loop, &error, &characteristic,
+                             &forward_sensitivity, &feedback_sensitivity}) {
+    CheckFiniteCoefficients(*system);
+  }
+
+  const auto poles = characteristic.GetPoles();
+  const auto zeros = characteristic.GetZeros();
+  const auto finite_root = [](const std::complex<double>& root) {
+    return std::isfinite(root.real()) && std::isfinite(root.imag());
+  };
+  if (!std::all_of(poles.begin(), poles.end(), finite_root) ||
+      !std::all_of(zeros.begin(), zeros.end(), finite_root)) {
+    throw std::runtime_error("Closed-loop pole or zero calculation is nonfinite.");
+  }
+
+  std::cout << "\nFeedback system analysis\n"
+            << std::setprecision(std::numeric_limits<double>::max_digits10)
+            << "Open-loop transfer function L(s) = G(s)H(s)\n";
+  loop.Print();
+  std::cout << "Closed-loop transfer function T(s) = G(s)/(1 + L(s))\n";
+  closed_loop.Print();
+  std::cout << "Transfer error E(s) = Td(s) - T(s)\n";
+  error.Print();
+
+  std::cout << "Closed-loop properties (characteristic form)\n";
+  PrintRoots("Closed-loop poles", poles);
+  if (IsZeroPolynomial(characteristic.GetNumerator())) {
+    std::cout << "Closed-loop zeros: undefined (zero transfer function)\n";
+  } else {
+    PrintRoots("Closed-loop zeros", zeros);
+  }
+  switch (characteristic.GetStability()) {
+    case StabilityStatus::k_stable:
+      std::cout << "Closed-loop stability: Stable\n";
+      break;
+    case StabilityStatus::k_marginally_stable:
+      std::cout << "Closed-loop stability: Marginally stable\n";
+      break;
+    case StabilityStatus::k_unstable:
+      std::cout << "Closed-loop stability: Unstable\n";
+      break;
+  }
+  const auto dc_gain = GetFiniteDcGain(characteristic);
+  std::cout << "Closed-loop DC gain: ";
+  if (dc_gain) {
+    std::cout << *dc_gain << '\n';
+  } else {
+    std::cout << "undefined (no finite value at s = 0)\n";
+  }
+
+  std::cout << "Transfer-error constants from E(s) = Td(s) - T(s)\n"
+            << "Each constant is the reciprocal of the origin limit of "
+               "E(s), E(s)/s, or E(s)/s^2, respectively.\n"
+            << "Conventional static error constants use the open-loop "
+               "transfer function.\n"
+            << "Step (Ks): " << feedback.GetStepErrorConstant() << '\n'
+            << "Ramp (Kr): " << feedback.GetRampErrorConstant() << '\n'
+            << "Parabolic (Kpa): " << feedback.GetParabolicErrorConstant()
+            << '\n'
+            << "Steady-state tracking requires the conditions of the "
+               "final value theorem. An unstable closed loop may fail to "
+               "converge.\n";
+
+  std::cout << "Closed-loop path sensitivity\n";
+  if (IsZeroPolynomial(closed_loop.GetNumerator())) {
+    std::cout << "Normalized sensitivities are undefined for an identically "
+                 "zero closed-loop response. The formulas below are formal "
+                 "limits.\n";
+  } else if (IsZeroPolynomial(feedback_path.GetNumerator())) {
+    std::cout << "Normalized feedback-path sensitivity is undefined at "
+                 "identically zero feedback. The feedback formula below "
+                 "gives its formal limit.\n";
+  }
+  std::cout << "Forward-path sensitivity S_G(s) = 1/(1 + L(s))\n";
+  forward_sensitivity.Print();
+  std::cout << "Feedback-path sensitivity S_H(s) = -L(s)/(1 + L(s))\n";
+  feedback_sensitivity.Print();
+
+  if (config.parameter_sensitivity && config.parameter_sensitivity->enabled) {
+    AnalyzeFeedbackParameterSensitivity(feedback, closed_loop,
+                                        *config.parameter_sensitivity);
+  }
+}
+
+void AnalyzeParameterSensitivity(const SensitivityConfig& config) {
+  const SensitivityAnalysis model(config.a_1, config.a_2, config.a_3,
+                                  config.a_4, config.k_parameter);
+  const TransferFunction nominal = model.GetNominalTransferFunction();
+  std::cout << "\nParameter sensitivity (independent model)\n"
+            << std::setprecision(std::numeric_limits<double>::max_digits10)
+            << "T(s,k) = (A_1(s) + k*A_2(s))/(A_3(s) + k*A_4(s))\n"
+            << "Nominal parameter k: " << config.k_parameter << '\n'
+            << "Nominal transfer function T(s,k)\n";
+  nominal.Print();
+
+  if (IsZeroPolynomial(nominal.GetNumerator())) {
+    std::cout << "Normalized parameter sensitivity: undefined "
+                 "(zero nominal transfer function)\n";
+    return;
+  }
+
+  const TransferFunction sensitivity = model.GetTransferFunctionSensitivity();
+  CheckFiniteCoefficients(sensitivity);
+  std::cout << "Normalized parameter sensitivity S_k(s) = (k/T) * dT/dk\n";
+  sensitivity.Print();
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -1236,6 +1489,11 @@ int main(int argc, char* argv[]) {
 
         const TransferFunction system(config.system.numerator,
                                       config.system.denominator);
+        const bool analyze_feedback =
+            config.feedback_system && config.feedback_system->enabled;
+        if (analyze_feedback) {
+            std::cout << "Open-loop forward path G(s)\n";
+        }
         AnalyzeTransferFunction(system, config.system);
 
         if (config.frequency_response && config.frequency_response->enabled) {
@@ -1246,6 +1504,18 @@ int main(int argc, char* argv[]) {
         }
         if (config.nyquist_design && config.nyquist_design->enabled) {
             ExportNyquistDesign(system, *config.nyquist_design);
+        }
+        if (analyze_feedback) {
+            try {
+                AnalyzeFeedbackSystem(system, *config.feedback_system);
+            } catch (const std::invalid_argument& error) {
+                throw std::runtime_error(
+                    std::string("Feedback system analysis could not construct "
+                                "a transfer function: ") + error.what());
+            }
+        }
+        if (config.sensitivity && config.sensitivity->enabled) {
+            AnalyzeParameterSensitivity(*config.sensitivity);
         }
 
     } catch (const std::exception& error) {

@@ -14,6 +14,7 @@ cpp/
 ├── include/       # Class declarations and header-only interfaces/data types (.h)
 ├── src/           # Implementations and example drivers (.cc)
 │   └── main.cc    # Simulation/export routines and executable entry point
+├── tests/         # Standalone C++ regression checks
 ├── Makefile       # Builds the simulation executable
 └── README.md
 ```
@@ -166,10 +167,13 @@ physical `DynamicalSystem` models and transfer functions.
 `ConfigLoader` uses `nlohmann/json` to parse and validate the transfer-function
 coefficients and optional analysis blocks. It returns a `SimulationConfig`
 with a `TransferFunctionConfig` and optional `FrequencyResponseConfig`,
-`NyquistConfig`, and `NyquistDesignConfig` settings. The entry point constructs
-the plant from the validated coefficients and passes it to each enabled
-analysis. The numerical classes work with C++ values, independent of JSON.
-See the [configuration guide](../configs/README.md) for field requirements.
+`NyquistConfig`, `NyquistDesignConfig`, `FeedbackSystemConfig`, and
+`SensitivityConfig` settings. The driver constructs the plant from the
+validated `system` coefficients. It builds independent parameter models
+for general sensitivity or path models for the optional
+`FeedbackParameterSensitivityConfig`. The numerical classes work with C++
+values, independent of JSON. See the [configuration guide](../configs/README.md)
+for field requirements.
 
 ## Compilation and Execution
 
@@ -197,16 +201,118 @@ make -C cpp run CONFIG=../configs/examples/basic_transfer_function.json
 The executable prints the system name, poles, zeros, stability, system type,
 and DC gain. It exits with code `0` on success, `1` if loading or analysis
 fails, or `2` if the argument list is invalid. The basic example prints only the
-system summary. A configuration can enable frequency response, Nyquist stability
-analysis, and Nyquist design in the same run.
+system summary. A configuration can enable frequency response, Nyquist stability,
+Nyquist design, feedback analysis, and independent parameter sensitivity in
+the same run.
 
 Use `make -C cpp CXX=clang++` to select Clang. After editing headers, run
 `make -C cpp clean` followed by `make -C cpp` because the Makefile does not
 track header dependencies.
 
+### Run feedback system analysis
+
+The top-level `system` supplies the forward path $G(s)$. In
+`analysis.feedback_system`, set `feedback_path` for $H(s)$ and
+`desired_transfer_function` for $T_d(s)$. Both objects use the same
+`numerator` and `denominator` coefficient arrays as the forward path, with an
+optional `name`. The loader checks that each array contains finite numbers
+and that the first denominator coefficient is nonzero. A zero numerator
+such as `[0]` is valid. The block defaults to enabled when present. Omit it
+or set `"enabled": false` to skip feedback analysis.
+
+Build and run the [basic feedback example](../configs/examples/basic_feedback_system.json)
+from the repository root.
+
+```sh
+make -C cpp
+./cpp/simulation configs/examples/basic_feedback_system.json
+```
+
+The executable prints the forward plant summary, then the numerator and
+denominator for the open-loop response $L=GH$, the closed-loop response
+$T=G/(1+L)$, and the transfer error $E=T_d-T$. For the unity-feedback example,
+$T(s)=2/(s+4)$, so the CLI reports a closed-loop pole at $-4$, no finite zeros,
+stable classification, and DC gain $0.5$.
+
+The same run prints the step, ramp, and parabolic error constants
+$K_s$, $K_r$, and $K_{pa}$. These are the reciprocals of the limits of
+$E(s)/s^m$ as $s\to0$ for $m=0,1,2$, respectively. The basic example
+yields $2,0,0$. Conventional static error constants use the open-loop
+transfer function. Interpreting either kind as a steady-state tracking
+quantity requires the conditions of the final value theorem.
+
+The CLI also prints the normalized path sensitivity transfer functions
+$S_G=1/(1+L)$ and $S_H=-L/(1+L)$. For the basic example they are
+$(s+2)/(s+4)$ and $-2/(s+4)$. If a zero path or zero closed-loop response
+makes the normalization undefined, the CLI labels the affected expressions
+as formal limits.
+
+Poles, zeros, and stability are reported in characteristic form. The printed
+coefficients may contain an extra common factor from transfer-function division.
+If the DC limit is nonfinite, the CLI reports the gain as undefined. A singular
+closed-loop denominator causes the run to fail with exit code `1`. Feedback
+analysis prints to the console. CSV files are produced by the other enabled
+analyses.
+
+### Run independent parameter sensitivity
+
+Use `analysis.sensitivity` with a finite real `k_parameter` and four
+coefficient arrays `a_1` through `a_4` to define
+$T(s,k)=(A_1(s)+kA_2(s))/(A_3(s)+kA_4(s))$. This model is specified
+independently of the required top-level `system`. From the repository
+root after building, run
+
+```sh
+./cpp/simulation configs/examples/parameter_sensitivity.json
+```
+
+This example gives the nominal model $T(s,2)=1/(s+2)$ and normalized
+sensitivity $S_k=(k/T)\,\partial T/\partial k=-2/(s+2)$. A zero nominal
+denominator is rejected. A zero nominal numerator leaves the normalized
+sensitivity undefined. The results are printed to the console.
+
+### Run combined feedback parameter sensitivity
+
+Add `analysis.feedback_system.parameter_sensitivity` with one
+`k_parameter` and a `forward_path` model, a `feedback_path` model, or both.
+Each model uses the same four polynomial arrays as the independent analysis.
+Omitting a model holds that path fixed. At the specified $k$, the loader
+compares each supplied model to its configured path by polynomial
+cross-multiplication and rejects mismatches.
+
+```sh
+./cpp/simulation configs/examples/feedback_parameter_sensitivity.json
+```
+
+For $G(s,k)=k/(s+1)$ and $H(s,k)=k$ at $k=1$, the CLI prints the forward
+contribution $(s+1)/(s+2)$, the feedback contribution $-1/(s+2)$, and their
+sum $s/(s+2)$. The CLI reports undefined contributions when a required
+normalization involves a zero nominal response or a parameterized zero
+feedback path. Omit the block or set `"enabled": false` to skip it.
+See the [configuration guide](../configs/README.md#combined-feedback-parameter-sensitivity)
+for the complete field layout.
+
+### Run the origin-limit regression
+
+The standalone regression checks small nonzero coefficients, explicit trailing
+zeros, and an identically zero numerator. From the repository root, use a
+temporary directory for the test executable.
+
+```sh
+test_dir=$(mktemp -d)
+c++ -std=c++17 -Wall -Werror -Icpp/include \
+  cpp/tests/origin_limit_test.cc cpp/src/TransferFunction.cc \
+  -o "$test_dir/origin_limit_test"
+"$test_dir/origin_limit_test"
+```
+
+The test exits with code `0` on success and prints a diagnostic if an
+expected limit differs.
+
 ## Data export and visualization
 
-The command-line analyses export CSVs to the paths specified in the JSON.
+The frequency response, Nyquist stability, and Nyquist design analyses export
+CSVs to the paths specified in the JSON.
 Relative paths resolve from the working directory, and parent directories must
 exist. Exports replace files at their destination paths. Complex values use
 separate real and imaginary columns, and frequency is in rad/s.

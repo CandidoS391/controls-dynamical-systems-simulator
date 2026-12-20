@@ -1,10 +1,36 @@
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
 #include <limits>
+#include <utility>
 
 #include "ConfigLoader.h"
+#include "SensitivityAnalysis.h"
+
+namespace {
+
+std::vector<double> ReadCoefficients(const nlohmann::json& data,
+                                     const char* key) {
+  const auto& array = data.at(key);
+  if (!array.is_array()) {
+    throw std::invalid_argument(std::string(key) + " must be an array.");
+  }
+
+  std::vector<double> coefficients;
+  coefficients.reserve(array.size());
+  for (const auto& value : array) {
+    if (!value.is_number()) {
+      throw std::invalid_argument(std::string(key) +
+                                  " coefficients must be numbers.");
+    }
+    coefficients.push_back(value.get<double>());
+  }
+  return coefficients;
+}
+
+}  // namespace
 
 nlohmann::json ConfigLoader::ReadJsonFile(const std::string& filename) {
   // Check that the configuration file opens before passing it to the parser.
@@ -23,17 +49,18 @@ nlohmann::json ConfigLoader::ReadJsonFile(const std::string& filename) {
 }
 
 TransferFunctionConfig ConfigLoader::ParseTransferFunctionConfig(
-  const nlohmann::json& json_data) {
-
-  // Use at() for required keys so a missing system or field raises an exception.
-  const nlohmann::json& system = json_data.at("system");
+    const nlohmann::json& data, const char* default_name) {
+  if (!data.is_object()) {
+    throw std::invalid_argument("Transfer function must be an object.");
+  }
 
   TransferFunctionConfig config;
 
   // Convert the JSON fields to C++ types, preserving the coefficient order.
-  config.name = system.at("name").get<std::string>();
-  config.numerator = system.at("numerator").get<std::vector<double>>();
-  config.denominator = system.at("denominator").get<std::vector<double>>();
+  config.name = default_name ? data.value("name", std::string(default_name))
+                             : data.at("name").get<std::string>();
+  config.numerator = ReadCoefficients(data, "numerator");
+  config.denominator = ReadCoefficients(data, "denominator");
 
   ValidateTransferFunctionConfig(config);
 
@@ -43,7 +70,8 @@ TransferFunctionConfig ConfigLoader::ParseTransferFunctionConfig(
 TransferFunctionConfig ConfigLoader::LoadTransferFunctionConfig(
     const std::string& filename) {
 
-    return ParseTransferFunctionConfig(ReadJsonFile(filename));
+    const auto json_data = ReadJsonFile(filename);
+    return ParseTransferFunctionConfig(json_data.at("system"));
 }
 
 void ConfigLoader::ValidateTransferFunctionConfig(
@@ -384,6 +412,226 @@ NyquistDesignConfig ConfigLoader::ParseNyquistDesignConfig(
   return config;
 }
 
+namespace {
+
+bool HasFiniteCoefficients(const std::vector<double>& coefficients) {
+  return std::all_of(coefficients.begin(), coefficients.end(),
+                     [](double coefficient) {
+                       return std::isfinite(coefficient);
+                     });
+}
+
+SensitivityPolynomials ReadSensitivityPolynomials(const nlohmann::json& data) {
+  if (!data.is_object()) {
+    throw std::invalid_argument("Sensitivity model must be an object.");
+  }
+  const auto read_polynomial = [&data](const char* key) {
+    auto coefficients = ReadCoefficients(data, key);
+    if (coefficients.empty() || !HasFiniteCoefficients(coefficients)) {
+      throw std::invalid_argument(std::string(key) +
+                                  " must be a nonempty array of finite numbers.");
+    }
+    return coefficients;
+  };
+  return {read_polynomial("a_1"), read_polynomial("a_2"),
+          read_polynomial("a_3"), read_polynomial("a_4")};
+}
+
+TransferFunction ValidateNominalModel(const SensitivityPolynomials& model,
+                                      double k_parameter) {
+  const SensitivityAnalysis analysis(model.a_1, model.a_2, model.a_3,
+                                     model.a_4, k_parameter);
+  TransferFunction nominal = analysis.GetNominalTransferFunction();
+  if (!HasFiniteCoefficients(nominal.GetDenominator()) ||
+      !HasFiniteCoefficients(nominal.GetNumerator())) {
+    throw std::invalid_argument("Nominal coefficients must be finite.");
+  }
+  return nominal;
+}
+
+struct PolynomialProductTerm {
+  long double value = 0.0L;
+  long double magnitude_sum = 0.0L;
+};
+
+// Use constant-term-first products so different degrees align naturally.
+// Keep small coefficients intact for the algebraic comparison.
+std::vector<PolynomialProductTerm> CrossProduct(
+    const std::vector<double>& lhs, const std::vector<double>& rhs) {
+  std::vector<PolynomialProductTerm> product(lhs.size() + rhs.size() - 1);
+  for (std::size_t i = 0; i < lhs.size(); ++i) {
+    for (std::size_t j = 0; j < rhs.size(); ++j) {
+      const double left = lhs[lhs.size() - 1 - i];
+      const double right = rhs[rhs.size() - 1 - j];
+      const long double value = static_cast<long double>(left) * right;
+      if (value == 0.0L && left != 0.0 && right != 0.0) {
+        throw std::invalid_argument("Nominal path comparison underflowed.");
+      }
+      product[i + j].value += value;
+      product[i + j].magnitude_sum += std::abs(value);
+    }
+  }
+  return product;
+}
+
+bool HasEquivalentTransferFunction(const TransferFunction& lhs,
+                                    const TransferFunction& rhs) {
+  auto left = CrossProduct(lhs.GetNumerator(), rhs.GetDenominator());
+  auto right = CrossProduct(rhs.GetNumerator(), lhs.GetDenominator());
+  const auto size = std::max(left.size(), right.size());
+  left.resize(size);
+  right.resize(size);
+  // Scale the tolerance by the terms contributing to each coefficient.
+  constexpr long double kRelativeTolerance =
+      64.0L * std::numeric_limits<double>::epsilon();
+  for (std::size_t i = 0; i < size; ++i) {
+    const long double scale =
+        std::max(left[i].magnitude_sum, right[i].magnitude_sum);
+    const long double difference = std::abs(left[i].value - right[i].value);
+    if (!std::isfinite(scale) || !std::isfinite(difference)) {
+      throw std::invalid_argument("Nominal path comparison overflowed.");
+    }
+    if (difference > kRelativeTolerance * scale) {
+      return false;
+    }
+  }
+  return true;
+}
+
+FeedbackParameterSensitivityConfig ReadFeedbackParameterSensitivity(
+    const nlohmann::json& data, const TransferFunctionConfig& forward,
+    const TransferFunctionConfig& feedback) {
+  const std::string context = "analysis.feedback_system.parameter_sensitivity";
+  if (!data.is_object()) {
+    throw std::invalid_argument(context + " must be an object.");
+  }
+  if (data.contains("enabled") && !data.at("enabled").is_boolean()) {
+    throw std::invalid_argument(context + ".enabled must be a boolean.");
+  }
+  FeedbackParameterSensitivityConfig config;
+  config.enabled = data.value("enabled", true);
+  if (!config.enabled) {
+    return config;
+  }
+
+  try {
+    config.k_parameter = ReadFiniteNumber(data, "k_parameter");
+  } catch (const nlohmann::json::exception& error) {
+    throw std::invalid_argument(context + ": " + error.what());
+  } catch (const std::invalid_argument& error) {
+    throw std::invalid_argument(context + ": " + error.what());
+  }
+  if (!data.contains("forward_path") && !data.contains("feedback_path")) {
+    throw std::invalid_argument(context +
+        " requires forward_path, feedback_path, or both.");
+  }
+
+  const auto read_path = [&](const char* key,
+                             const TransferFunctionConfig& configured) {
+    try {
+      const auto& path = data.at(key);
+      if (path.contains("k_parameter")) {
+        throw std::invalid_argument(
+            "Specify k_parameter once in the parameter_sensitivity block.");
+      }
+      auto model = ReadSensitivityPolynomials(path);
+      const auto nominal = ValidateNominalModel(model, config.k_parameter);
+      const TransferFunction actual(configured.numerator, configured.denominator);
+      if (!HasEquivalentTransferFunction(nominal, actual)) {
+        throw std::invalid_argument(
+            "Nominal model does not match the configured path at k_parameter.");
+      }
+      return model;
+    } catch (const nlohmann::json::exception& error) {
+      throw std::invalid_argument(context + "." + key + ": " + error.what());
+    } catch (const std::invalid_argument& error) {
+      throw std::invalid_argument(context + "." + key + ": " + error.what());
+    }
+  };
+  if (data.contains("forward_path")) {
+    config.forward_path = read_path("forward_path", forward);
+  }
+  if (data.contains("feedback_path")) {
+    config.feedback_path = read_path("feedback_path", feedback);
+  }
+  return config;
+}
+
+}  // namespace
+
+FeedbackSystemConfig ConfigLoader::ParseFeedbackSystemConfig(
+    const nlohmann::json& analysis, const TransferFunctionConfig& system) {
+  const auto& data = analysis.at("feedback_system");
+  if (!data.is_object()) {
+    throw std::invalid_argument("feedback_system must be an object.");
+  }
+
+  FeedbackSystemConfig config;
+  const auto enabled = data.find("enabled");
+  if (enabled != data.end()) {
+    if (!enabled->is_boolean()) {
+      throw std::invalid_argument("feedback_system.enabled must be a boolean.");
+    }
+    config.enabled = enabled->get<bool>();
+  }
+  if (!config.enabled) {
+    return config;
+  }
+
+  // Give unnamed paths a name and identify their location in validation errors.
+  const auto parse_path = [&data](const char* key) {
+    const std::string context = std::string("feedback_system.") + key + ": ";
+    try {
+      return ParseTransferFunctionConfig(data.at(key), key);
+    } catch (const nlohmann::json::exception& error) {
+      throw std::invalid_argument(context + error.what());
+    } catch (const std::invalid_argument& error) {
+      throw std::invalid_argument(context + error.what());
+    }
+  };
+  config.feedback_path = parse_path("feedback_path");
+  config.desired_transfer_function = parse_path("desired_transfer_function");
+  if (data.contains("parameter_sensitivity")) {
+    config.parameter_sensitivity = ReadFeedbackParameterSensitivity(
+        data.at("parameter_sensitivity"), system, config.feedback_path);
+  }
+  return config;
+}
+
+SensitivityConfig ConfigLoader::ParseSensitivityConfig(
+    const nlohmann::json& analysis) {
+  const auto& data = analysis.at("sensitivity");
+  if (!data.is_object()) {
+    throw std::invalid_argument("sensitivity must be an object.");
+  }
+
+  SensitivityConfig config;
+  if (data.contains("enabled") && !data.at("enabled").is_boolean()) {
+    throw std::invalid_argument("sensitivity.enabled must be a boolean.");
+  }
+  config.enabled = data.value("enabled", true);
+  if (!config.enabled) {
+    return config;
+  }
+
+  try {
+    config.k_parameter = ReadFiniteNumber(data, "k_parameter");
+    auto polynomials = ReadSensitivityPolynomials(data);
+    ValidateNominalModel(polynomials, config.k_parameter);
+    config.a_1 = std::move(polynomials.a_1);
+    config.a_2 = std::move(polynomials.a_2);
+    config.a_3 = std::move(polynomials.a_3);
+    config.a_4 = std::move(polynomials.a_4);
+  } catch (const nlohmann::json::exception& error) {
+    throw std::invalid_argument(std::string("analysis.sensitivity: ") +
+                                error.what());
+  } catch (const std::invalid_argument& error) {
+    throw std::invalid_argument(std::string("analysis.sensitivity: ") +
+                                error.what());
+  }
+  return config;
+}
+
 SimulationConfig ConfigLoader::LoadSimulationConfig(
     const std::string& filename) {
 
@@ -391,7 +639,7 @@ SimulationConfig ConfigLoader::LoadSimulationConfig(
 
     SimulationConfig config;
 
-    config.system = ParseTransferFunctionConfig(json_data);
+    config.system = ParseTransferFunctionConfig(json_data.at("system"));
 
     // A system-only file is valid. Parse each analysis independently.
     if (json_data.contains("analysis")) {
@@ -411,6 +659,12 @@ SimulationConfig ConfigLoader::LoadSimulationConfig(
         }
         if (analysis.contains("nyquist_design")) {
             config.nyquist_design = ParseNyquistDesignConfig(analysis);
+        }
+        if (analysis.contains("feedback_system")) {
+            config.feedback_system = ParseFeedbackSystemConfig(analysis, config.system);
+        }
+        if (analysis.contains("sensitivity")) {
+            config.sensitivity = ParseSensitivityConfig(analysis);
         }
     }
 
