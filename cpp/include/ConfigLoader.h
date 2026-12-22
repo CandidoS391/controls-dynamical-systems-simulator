@@ -121,6 +121,23 @@ struct SensitivityConfig {
   std::vector<double> a_4;
 };
 
+struct PerformanceCsvSource {
+  std::string input_file;
+  std::string time_column;
+  std::string response_column;
+};
+
+// Both source formats are loaded into the same pair of sample vectors.
+struct PerformanceConfig {
+  bool enabled = true;
+  std::vector<double> time_values;
+  std::vector<double> response_values;
+  double settling_tolerance_percent = 0.0;
+  std::optional<PerformanceCsvSource> csv_source;
+  std::optional<std::string> response_output_file;
+  std::optional<std::string> metrics_output_file;
+};
+
 // Each optional analysis can be omitted or explicitly disabled.
 struct SimulationConfig {
     TransferFunctionConfig system;
@@ -129,6 +146,7 @@ struct SimulationConfig {
     std::optional<NyquistDesignConfig> nyquist_design;
     std::optional<FeedbackSystemConfig> feedback_system;
     std::optional<SensitivityConfig> sensitivity;
+    std::optional<PerformanceConfig> performance;
 };
 
 class ConfigLoader {
@@ -156,6 +174,9 @@ class ConfigLoader {
         const nlohmann::json& analysis, const TransferFunctionConfig& system);
     // Validate the independent model at the specified nominal parameter.
     static SensitivityConfig ParseSensitivityConfig(
+        const nlohmann::json& analysis);
+    // Read and validate an inline or CSV time-domain response.
+    static PerformanceConfig ParsePerformanceConfig(
         const nlohmann::json& analysis);
   public:
     // Extract the name, numerator, and denominator from the JSON system object.

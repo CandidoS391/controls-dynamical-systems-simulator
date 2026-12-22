@@ -1475,6 +1475,149 @@ void AnalyzeParameterSensitivity(const SensitivityConfig& config) {
   sensitivity.Print();
 }
 
+struct PerformanceMeasurements {
+  double steady_state_value;
+  double overshoot;
+  double percentage_overshoot;
+  double delay_time;
+  double rise_time;
+  double settling_time;
+};
+
+void ExportPerformanceResponse(const PerformanceConfig& config,
+                               const std::string& path) {
+  std::ofstream output(path);
+  if (!output) {
+    throw std::runtime_error("Could not open performance response CSV: " + path);
+  }
+  output << std::setprecision(std::numeric_limits<double>::max_digits10)
+         << "time,response\n";
+  for (std::size_t i = 0; i < config.time_values.size(); ++i) {
+    output << config.time_values[i] << ',' << config.response_values[i] << '\n';
+  }
+  output.close();
+  if (!output) {
+    throw std::runtime_error("Failed to write performance response CSV: " + path);
+  }
+  std::cout << "Performance response exported to: " << path << '\n';
+}
+
+void ExportPerformanceMetrics(const PerformanceAnalysis& analysis,
+                              const PerformanceMeasurements& measurements,
+                              double settling_tolerance_percent,
+                              const std::string& path) {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const PerformanceAnalysis::Sample missing_sample{nan, nan};
+  const bool has_reference = std::isfinite(measurements.overshoot);
+  const auto thresholds = has_reference
+      ? analysis.GetResponseThresholds()
+      : PerformanceAnalysis::ResponseThresholds{nan, nan, nan};
+  const auto peak = has_reference ? analysis.GetPeakSample() : missing_sample;
+  const auto delay = std::isfinite(measurements.delay_time)
+      ? analysis.GetDelaySample() : missing_sample;
+  const auto rise = std::isfinite(measurements.rise_time)
+      ? analysis.GetRiseSamples()
+      : PerformanceAnalysis::RiseSamples{missing_sample, missing_sample};
+  const bool has_settling_time = std::isfinite(measurements.settling_time);
+  const auto settling = has_settling_time
+      ? analysis.GetSettlingSample(settling_tolerance_percent) : missing_sample;
+  const auto band = has_settling_time
+      ? analysis.GetSettlingBand(settling_tolerance_percent)
+      : PerformanceAnalysis::SettlingBand{nan, nan};
+
+  std::ofstream output(path);
+  if (!output) {
+    throw std::runtime_error("Could not open performance metrics CSV: " + path);
+  }
+  output << std::setprecision(std::numeric_limits<double>::max_digits10)
+         << "steady_state_value,overshoot,percentage_overshoot,delay_time,"
+            "rise_time,settling_time,settling_tolerance_percent,threshold_10,"
+            "threshold_50,threshold_90,peak_time,peak_response,delay_response,"
+            "rise_start_time,rise_start_response,rise_end_time,"
+            "rise_end_response,settling_response,settling_lower_bound,"
+            "settling_upper_bound\n";
+  const double values[] = {
+      measurements.steady_state_value, measurements.overshoot,
+      measurements.percentage_overshoot, measurements.delay_time,
+      measurements.rise_time, measurements.settling_time,
+      settling_tolerance_percent, thresholds.ten_percent,
+      thresholds.fifty_percent, thresholds.ninety_percent,
+      peak.time, peak.response, delay.response, rise.start.time,
+      rise.start.response, rise.end.time, rise.end.response, settling.response,
+      band.lower, band.upper};
+  const char* separator = "";
+  for (double value : values) {
+    output << separator;
+    if (std::isfinite(value)) {
+      output << value;
+    } else {
+      output << "NaN";
+    }
+    separator = ",";
+  }
+  output << '\n';
+  output.close();
+  if (!output) {
+    throw std::runtime_error("Failed to write performance metrics CSV: " + path);
+  }
+  std::cout << "Performance metrics exported to: " << path << '\n';
+}
+
+void AnalyzeTimeDomainPerformance(const PerformanceConfig& config) {
+  const PerformanceAnalysis analysis(config.time_values, config.response_values);
+  std::cout << "\nTime-domain performance\n";
+  if (config.csv_source) {
+    const auto& source = *config.csv_source;
+    std::cout << "Input source: CSV " << std::quoted(source.input_file)
+              << " (time column " << std::quoted(source.time_column)
+              << ", response column " << std::quoted(source.response_column)
+              << ")\n";
+  } else {
+    std::cout << "Input source: inline JSON samples\n";
+  }
+  std::cout << "The final response sample estimates steady state. A short or "
+               "drifting record can give misleading results. Reported times "
+               "describe only the sampled record.\n"
+            << "Steady-state value (final sample): "
+            << analysis.GetSteadyStateValue() << '\n'
+            << "Settling tolerance: " << config.settling_tolerance_percent
+            << "%\n";
+
+  const auto report = [](const char* label, const auto& calculate) -> double {
+    try {
+      const double value = calculate();
+      if (!std::isfinite(value)) {
+        throw std::runtime_error(std::string(label) +
+                                 " calculation produced a nonfinite result.");
+      }
+      std::cout << label << ": " << value << '\n';
+      return value;
+    } catch (const PerformanceAnalysis::UndefinedMeasurement& error) {
+      std::cout << label << ": undefined (" << error.what() << ")\n";
+    } catch (const PerformanceAnalysis::MeasurementUnavailable& error) {
+      std::cout << label << ": unavailable (" << error.what() << ")\n";
+    }
+    return std::numeric_limits<double>::quiet_NaN();
+  };
+  const PerformanceMeasurements measurements{
+      analysis.GetSteadyStateValue(),
+      report("Overshoot", [&] { return analysis.GetOvershoot(); }),
+      report("Percentage overshoot", [&] { return analysis.GetPercentOvershoot(); }),
+      report("Delay time", [&] { return analysis.GetDelayTime(); }),
+      report("Rise time", [&] { return analysis.GetRiseTime(); }),
+      report("Settling time", [&] {
+        return analysis.GetSettlingTime(config.settling_tolerance_percent);
+      })};
+  if (config.response_output_file) {
+    ExportPerformanceResponse(config, *config.response_output_file);
+  }
+  if (config.metrics_output_file) {
+    ExportPerformanceMetrics(analysis, measurements,
+                             config.settling_tolerance_percent,
+                             *config.metrics_output_file);
+  }
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -1516,6 +1659,9 @@ int main(int argc, char* argv[]) {
         }
         if (config.sensitivity && config.sensitivity->enabled) {
             AnalyzeParameterSensitivity(*config.sensitivity);
+        }
+        if (config.performance && config.performance->enabled) {
+            AnalyzeTimeDomainPerformance(*config.performance);
         }
 
     } catch (const std::exception& error) {

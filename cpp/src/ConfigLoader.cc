@@ -1,9 +1,12 @@
 #include <nlohmann/json.hpp>
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
 #include <limits>
+#include <string_view>
+#include <system_error>
 #include <utility>
 
 #include "ConfigLoader.h"
@@ -11,23 +14,29 @@
 
 namespace {
 
-std::vector<double> ReadCoefficients(const nlohmann::json& data,
-                                     const char* key) {
+std::vector<double> ReadNumericArray(const nlohmann::json& data,
+                                     const char* key,
+                                     const char* element_name) {
   const auto& array = data.at(key);
   if (!array.is_array()) {
     throw std::invalid_argument(std::string(key) + " must be an array.");
   }
 
-  std::vector<double> coefficients;
-  coefficients.reserve(array.size());
+  std::vector<double> values;
+  values.reserve(array.size());
   for (const auto& value : array) {
     if (!value.is_number()) {
-      throw std::invalid_argument(std::string(key) +
-                                  " coefficients must be numbers.");
+      throw std::invalid_argument(std::string(key) + " " + element_name +
+                                  " must be numbers.");
     }
-    coefficients.push_back(value.get<double>());
+    values.push_back(value.get<double>());
   }
-  return coefficients;
+  return values;
+}
+
+std::vector<double> ReadCoefficients(const nlohmann::json& data,
+                                     const char* key) {
+  return ReadNumericArray(data, key, "coefficients");
 }
 
 }  // namespace
@@ -414,11 +423,9 @@ NyquistDesignConfig ConfigLoader::ParseNyquistDesignConfig(
 
 namespace {
 
-bool HasFiniteCoefficients(const std::vector<double>& coefficients) {
-  return std::all_of(coefficients.begin(), coefficients.end(),
-                     [](double coefficient) {
-                       return std::isfinite(coefficient);
-                     });
+bool AllFinite(const std::vector<double>& values) {
+  return std::all_of(values.begin(), values.end(),
+                     [](double value) { return std::isfinite(value); });
 }
 
 SensitivityPolynomials ReadSensitivityPolynomials(const nlohmann::json& data) {
@@ -427,7 +434,7 @@ SensitivityPolynomials ReadSensitivityPolynomials(const nlohmann::json& data) {
   }
   const auto read_polynomial = [&data](const char* key) {
     auto coefficients = ReadCoefficients(data, key);
-    if (coefficients.empty() || !HasFiniteCoefficients(coefficients)) {
+    if (coefficients.empty() || !AllFinite(coefficients)) {
       throw std::invalid_argument(std::string(key) +
                                   " must be a nonempty array of finite numbers.");
     }
@@ -442,8 +449,8 @@ TransferFunction ValidateNominalModel(const SensitivityPolynomials& model,
   const SensitivityAnalysis analysis(model.a_1, model.a_2, model.a_3,
                                      model.a_4, k_parameter);
   TransferFunction nominal = analysis.GetNominalTransferFunction();
-  if (!HasFiniteCoefficients(nominal.GetDenominator()) ||
-      !HasFiniteCoefficients(nominal.GetNumerator())) {
+  if (!AllFinite(nominal.GetDenominator()) ||
+      !AllFinite(nominal.GetNumerator())) {
     throw std::invalid_argument("Nominal coefficients must be finite.");
   }
   return nominal;
@@ -632,6 +639,234 @@ SensitivityConfig ConfigLoader::ParseSensitivityConfig(
   return config;
 }
 
+namespace {
+
+std::string_view TrimCsvField(std::string_view value) {
+  constexpr std::string_view kWhitespace = " \t\r";
+  const auto first = value.find_first_not_of(kWhitespace);
+  if (first == std::string_view::npos) {
+    return {};
+  }
+  return value.substr(first, value.find_last_not_of(kWhitespace) - first + 1);
+}
+
+std::vector<std::string> ReadCsvRow(std::string_view row) {
+  std::vector<std::string> fields;
+  for (;;) {
+    row = TrimCsvField(row);
+    if (!row.empty() && row.front() == '"') {
+      row.remove_prefix(1);
+      std::string field;
+      bool closed = false;
+      while (!row.empty()) {
+        const char character = row.front();
+        row.remove_prefix(1);
+        if (character == '"') {
+          if (row.empty() || row.front() != '"') {
+            closed = true;
+            break;
+          }
+          row.remove_prefix(1);
+        }
+        field.push_back(character);
+      }
+      row = TrimCsvField(row);
+      if (!closed || (!row.empty() && row.front() != ',')) {
+        throw std::invalid_argument("Malformed quoted CSV field.");
+      }
+      fields.emplace_back(TrimCsvField(field));
+    } else {
+      const auto field = row.substr(0, row.find(','));
+      if (field.find('"') != std::string_view::npos) {
+        throw std::invalid_argument("Unexpected quote in CSV field.");
+      }
+      fields.emplace_back(TrimCsvField(field));
+      row.remove_prefix(field.size());
+    }
+    if (row.empty()) {
+      return fields;
+    }
+    row.remove_prefix(1);  // Skip the comma, retaining a trailing empty field.
+  }
+}
+
+std::size_t FindCsvColumn(const std::vector<std::string>& header,
+                          const std::string& name) {
+  const auto column = std::find(header.begin(), header.end(), TrimCsvField(name));
+  if (column == header.end()) {
+    throw std::invalid_argument("Missing CSV column: " + name);
+  }
+  if (std::find(column + 1, header.end(), *column) != header.end()) {
+    throw std::invalid_argument("Ambiguous CSV column: " + name);
+  }
+  return static_cast<std::size_t>(column - header.begin());
+}
+
+double ParseCsvSample(const std::string& field, const std::string& column) {
+  const char* const begin = field.c_str();
+  char* end = nullptr;
+  const double value = std::strtod(begin, &end);
+  if (end == begin || end != begin + field.size()) {
+    throw std::invalid_argument("Invalid numeric value in CSV column: " + column);
+  }
+  if (!std::isfinite(value)) {
+    throw std::invalid_argument("Nonfinite value in CSV column: " + column);
+  }
+  return value;
+}
+
+void LoadPerformanceCsv(const PerformanceCsvSource& source,
+                        PerformanceConfig& config) {
+  std::error_code status_error;
+  if (std::filesystem::is_directory(source.input_file, status_error)) {
+    throw std::invalid_argument("Unable to read CSV file (path is a directory): " +
+                                source.input_file);
+  }
+  std::ifstream input(source.input_file);
+  if (!input.is_open()) {
+    throw std::invalid_argument("Unable to open CSV file: " + source.input_file);
+  }
+  std::string line;
+  std::size_t line_number = 0;
+  std::size_t num_columns = 0;
+  std::size_t time_column = 0;
+  std::size_t response_column = 0;
+  while (std::getline(input, line)) {
+    ++line_number;
+    std::string_view row(line);
+    constexpr std::string_view kUtf8Bom = "\xef\xbb\xbf";
+    if (line_number == 1 && row.substr(0, kUtf8Bom.size()) == kUtf8Bom) {
+      row.remove_prefix(kUtf8Bom.size());
+    }
+    if (TrimCsvField(row).empty()) {
+      continue;
+    }
+
+    try {
+      const auto fields = ReadCsvRow(row);
+      if (num_columns == 0) {
+        time_column = FindCsvColumn(fields, source.time_column);
+        response_column = FindCsvColumn(fields, source.response_column);
+        num_columns = fields.size();
+        continue;
+      }
+      if (fields.size() != num_columns) {
+        throw std::invalid_argument("CSV row does not match the header width.");
+      }
+      const double time = ParseCsvSample(fields[time_column], source.time_column);
+      const double response =
+          ParseCsvSample(fields[response_column], source.response_column);
+      if (!config.time_values.empty() && time <= config.time_values.back()) {
+        throw std::invalid_argument("time_values must be strictly increasing.");
+      }
+      config.time_values.push_back(time);
+      config.response_values.push_back(response);
+    } catch (const std::invalid_argument& error) {
+      throw std::invalid_argument(source.input_file + ":" +
+                                  std::to_string(line_number) + ": " +
+                                  error.what());
+    }
+  }
+  if (input.bad() || !input.eof()) {
+    throw std::invalid_argument("Unable to read CSV file: " + source.input_file);
+  }
+  if (config.time_values.empty()) {
+    throw std::invalid_argument("CSV contains no data samples: " + source.input_file);
+  }
+}
+
+bool IsSamePerformancePath(const std::string& first, const std::string& second) {
+  namespace fs = std::filesystem;
+  std::error_code error;
+  return fs::equivalent(first, second, error) ||
+         fs::weakly_canonical(fs::absolute(first)) ==
+             fs::weakly_canonical(fs::absolute(second));
+}
+
+}  // namespace
+
+PerformanceConfig ConfigLoader::ParsePerformanceConfig(
+    const nlohmann::json& analysis) {
+  const auto& data = analysis.at("performance");
+  if (!data.is_object()) {
+    throw std::invalid_argument("analysis.performance must be an object.");
+  }
+  if (data.contains("enabled") && !data.at("enabled").is_boolean()) {
+    throw std::invalid_argument("analysis.performance.enabled must be a boolean.");
+  }
+
+  PerformanceConfig config;
+  config.enabled = data.value("enabled", true);
+  if (!config.enabled) {
+    return config;
+  }
+
+  try {
+    const bool has_inline = data.contains("time_values") ||
+                            data.contains("response_values");
+    const bool has_csv = data.contains("input_file") ||
+                         data.contains("time_column") ||
+                         data.contains("response_column");
+    if (has_inline && has_csv) {
+      throw std::invalid_argument("Inline and CSV data sources are mutually exclusive.");
+    }
+    config.settling_tolerance_percent =
+        ReadPositiveNumber(data, "settling_tolerance_percent");
+    if (data.contains("response_output_file")) {
+      config.response_output_file =
+          ReadNonemptyString(data, "response_output_file");
+    }
+    if (data.contains("metrics_output_file")) {
+      config.metrics_output_file =
+          ReadNonemptyString(data, "metrics_output_file");
+    }
+    if (config.response_output_file && config.metrics_output_file &&
+        IsSamePerformancePath(*config.response_output_file,
+                              *config.metrics_output_file)) {
+      throw std::invalid_argument("Performance output paths must be different.");
+    }
+    if (has_csv) {
+      config.csv_source = PerformanceCsvSource{
+          ReadNonemptyString(data, "input_file"),
+          ReadNonemptyString(data, "time_column"),
+          ReadNonemptyString(data, "response_column")};
+      for (const auto* output : {&config.response_output_file,
+                                  &config.metrics_output_file}) {
+        if (*output &&
+            IsSamePerformancePath(**output, config.csv_source->input_file)) {
+          throw std::invalid_argument("A performance output would overwrite input_file.");
+        }
+      }
+      LoadPerformanceCsv(*config.csv_source, config);
+      return config;
+    }
+
+    config.time_values = ReadNumericArray(data, "time_values", "samples");
+    config.response_values = ReadNumericArray(data, "response_values", "samples");
+    if (config.time_values.empty() || config.response_values.empty() ||
+        config.time_values.size() != config.response_values.size()) {
+      throw std::invalid_argument(
+          "time_values and response_values must be nonempty and equally long.");
+    }
+    if (!AllFinite(config.time_values) || !AllFinite(config.response_values)) {
+      throw std::invalid_argument("All time and response samples must be finite.");
+    }
+    const auto unordered = std::adjacent_find(
+        config.time_values.begin(), config.time_values.end(),
+        [](double first, double second) { return first >= second; });
+    if (unordered != config.time_values.end()) {
+      throw std::invalid_argument("time_values must be strictly increasing.");
+    }
+  } catch (const nlohmann::json::exception& error) {
+    throw std::invalid_argument(std::string("analysis.performance: ") +
+                                error.what());
+  } catch (const std::invalid_argument& error) {
+    throw std::invalid_argument(std::string("analysis.performance: ") +
+                                error.what());
+  }
+  return config;
+}
+
 SimulationConfig ConfigLoader::LoadSimulationConfig(
     const std::string& filename) {
 
@@ -665,6 +900,9 @@ SimulationConfig ConfigLoader::LoadSimulationConfig(
         }
         if (analysis.contains("sensitivity")) {
             config.sensitivity = ParseSensitivityConfig(analysis);
+        }
+        if (analysis.contains("performance")) {
+            config.performance = ParsePerformanceConfig(analysis);
         }
     }
 

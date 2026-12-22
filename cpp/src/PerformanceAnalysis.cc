@@ -1,5 +1,7 @@
 #include "PerformanceAnalysis.h"
 
+#include <cmath>
+
 PerformanceAnalysis::PerformanceAnalysis(const std::vector<double>& time_vals, const std::vector<double>& response_vals) {
   // Check vector to ensure that they're both the same size, 
   if (time_vals.empty() || response_vals.empty())
@@ -27,37 +29,29 @@ double PerformanceAnalysis::GetSteadyStateValue() const {
 }
 
 double PerformanceAnalysis::GetOvershoot() const {
-  // Check if the steady-state value is approaching zero
+  const double peak = GetPeakSample().response;
+  const double overshoot = steady_state_value > 0
+                               ? peak - steady_state_value
+                               : steady_state_value - peak;
+  return overshoot < 0 ? 0.0 : overshoot;
+}
+
+PerformanceAnalysis::Sample PerformanceAnalysis::GetPeakSample() const {
   if (std::abs(steady_state_value) < 1e-8)
-    throw std::domain_error("Steady-state value cannot be zero");
+    throw UndefinedMeasurement("Final response is zero or near zero.");
 
-  double overshoot = 0;
-
-  // If response is positive, find the max response
-  if (steady_state_value > 0) {
-    double max_response = *std::max_element(response_values.begin(), response_values.end());
-
-    overshoot = max_response - steady_state_value;
-  }
-  // If the response is negative, find the minimum response
-  else {
-    double min_response = *std::min_element(response_values.begin(), response_values.end());
-
-    overshoot = steady_state_value - min_response;
-  }
-
-  // If there was no overshoot, return zero. Otherwise return the overshoot
-  if (overshoot < 0)
-    return 0;
-
-  return overshoot;
+  // Both extrema algorithms select the first sample if the peak is tied.
+  const auto peak = steady_state_value > 0
+      ? std::max_element(response_values.begin(), response_values.end())
+      : std::min_element(response_values.begin(), response_values.end());
+  return {time_values[peak - response_values.begin()], *peak};
 }
 
 double PerformanceAnalysis::GetPercentOvershoot() const {
   // Check if steady_state_error is approximately zero
   // if true, then stop as percent overshoot is underfined relative to a zero final value
   if (std::abs(steady_state_value) < 1e-8)
-    throw std::domain_error("Percent overshoot is undefined");
+    throw UndefinedMeasurement("Final response is zero or near zero.");
 
   double overshoot = GetOvershoot();
 
@@ -65,32 +59,47 @@ double PerformanceAnalysis::GetPercentOvershoot() const {
 }
 
 double PerformanceAnalysis::GetDelayTime() const {
-  if (std::abs(steady_state_value) < 1e-8)
-    throw std::domain_error("Steady-state values cannot be zero");
+  return GetDelaySample().time;
+}
 
-  double target = steady_state_value * 0.5;
+PerformanceAnalysis::ResponseThresholds
+PerformanceAnalysis::GetResponseThresholds() const {
+  return {0.10 * steady_state_value, 0.50 * steady_state_value,
+          0.90 * steady_state_value};
+}
+
+PerformanceAnalysis::Sample PerformanceAnalysis::GetDelaySample() const {
+  if (std::abs(steady_state_value) < 1e-8)
+    throw UndefinedMeasurement("Final response is zero or near zero.");
+
+  const double target = GetResponseThresholds().fifty_percent;
 
   // From the beginning of the response values, if a sample is greater than or equal to
   // the target at the direction of the steady_state_value, 
   // then return that value. Otherwise, throw a runtime_error
   for (size_t i = 0; i < response_values.size(); i++) {
     if ((steady_state_value > 0 && response_values[i] >= target) || (steady_state_value < 0 && response_values[i] <= target))
-      return time_values[i];
+      return {time_values[i], response_values[i]};
   }
 
-  throw std::runtime_error("No response values have reached 50 percent of its final value.");
+  throw MeasurementUnavailable(
+      "No response sample reached 50 percent of the final value.");
 }
 
 double PerformanceAnalysis::GetRiseTime() const {
+  const auto endpoints = GetRiseSamples();
+  return endpoints.end.time - endpoints.start.time;
+}
+
+PerformanceAnalysis::RiseSamples PerformanceAnalysis::GetRiseSamples() const {
   if (std::abs(steady_state_value) < 1e-8)
-    throw std::domain_error("Steady-state error cannot be zero.");
+    throw UndefinedMeasurement("Final response is zero or near zero.");
 
   // Calculate the lower and upper targets using 10 percent and 90 percent of the steady_state_value
-  double lower_target = 0.10 * steady_state_value;
-  double upper_target = 0.90 * steady_state_value;
+  const auto thresholds = GetResponseThresholds();
 
   bool lower_time_found = false, upper_time_found = false;
-  double lower_time, upper_time;
+  RiseSamples endpoints{};
 
   // Iterate through the response samples from beginning to end
   for (size_t i = 0; i < response_values.size(); i++) {
@@ -98,16 +107,18 @@ double PerformanceAnalysis::GetRiseTime() const {
     if (!lower_time_found) {
       // Check if the response value has reached or crossed
       // The lower target at the direction of the steady_state_value. If yes, store the lower_time as the current_time 
-      if ((steady_state_value > 0 && response_values[i] >= lower_target) || (steady_state_value < 0 && response_values[i] <= lower_target)) {
-        lower_time = time_values[i];
+      if ((steady_state_value > 0 && response_values[i] >= thresholds.ten_percent) ||
+          (steady_state_value < 0 && response_values[i] <= thresholds.ten_percent)) {
+        endpoints.start = {time_values[i], response_values[i]};
         lower_time_found = true;
       }
     } // Otherwise, find the upper_time 
     else {
       // Check if the response value has reached or crossed
       // The upper_target at the direction of the steady_state_value. If yes, store the upper_time as the current_time
-      if ((steady_state_value > 0 && response_values[i] >= upper_target) || (steady_state_value < 0 && response_values[i] <= upper_target)) {
-        upper_time = time_values[i];
+      if ((steady_state_value > 0 && response_values[i] >= thresholds.ninety_percent) ||
+          (steady_state_value < 0 && response_values[i] <= thresholds.ninety_percent)) {
+        endpoints.end = {time_values[i], response_values[i]};
         upper_time_found = true;
         break;
       }
@@ -116,43 +127,54 @@ double PerformanceAnalysis::GetRiseTime() const {
 
   // If lower_time_found or upper_time_found is false, then throw runtime_error
   if (!lower_time_found)
-    throw std::runtime_error("Response never reaches 10 percent of its final value");
+    throw MeasurementUnavailable(
+        "No response sample reached 10 percent of the final value.");
 
   if (!upper_time_found)
-    throw std::runtime_error("Response never reaches 90 percent of its final value");
+    throw MeasurementUnavailable(
+        "No later sample reached 90 percent of the final value.");
 
-  return upper_time - lower_time;
+  return endpoints;
 }
 
 double PerformanceAnalysis::GetSettlingTime(double tolerance_percent) const {
+  return GetSettlingSample(tolerance_percent).time;
+}
+
+PerformanceAnalysis::SettlingBand PerformanceAnalysis::GetSettlingBand(
+    double tolerance_percent) const {
   // Check if tolerance_percent is less than or equal to zero
   if (tolerance_percent <= 0)
     throw std::invalid_argument("tolerance cannot be less than or equal to zero.");
 
   // Check if steady_state_value is approximately equal to zero
   if (std::abs(steady_state_value) < 1e-8)
-    throw std::domain_error("Steady-state value cannot be zero.");
+    throw UndefinedMeasurement("Final response is zero or near zero.");
 
   // Calculate the tolerance amount, the lower_tolerance bound, and the upper tolerance bound
-  double tolerance = std::abs(steady_state_value) * (tolerance_percent / 100);
-  double lower_bound = steady_state_value - tolerance;
-  double upper_bound = steady_state_value + tolerance;
-  
-  for (int i = static_cast<int>(response_values.size()) - 1; i >= 0; i--) {
+  const double tolerance =
+      std::abs(steady_state_value) * (tolerance_percent / 100);
+  return {steady_state_value - tolerance, steady_state_value + tolerance};
+}
+
+PerformanceAnalysis::Sample PerformanceAnalysis::GetSettlingSample(
+    double tolerance_percent) const {
+  const auto band = GetSettlingBand(tolerance_percent);
+  for (std::size_t i = response_values.size(); i-- > 0;) {
     // Check if the current response is outside the tolerance bounds
-    if (response_values[i] < lower_bound || response_values[i] > upper_bound) {
+    if (response_values[i] < band.lower || response_values[i] > band.upper) {
       // If the final response sample is outside the tolerance bound, then the response hasn't settled
-      if (i == static_cast<int>(response_values.size()) - 1)
-        throw std::runtime_error("Response has not settled.");
+      if (i == response_values.size() - 1)
+        throw MeasurementUnavailable("Response has not settled in the samples.");
 
       // The current sample is the last sample outside the band.
       // Therefore, the next sample begins the settled portion.
-      return time_values[i + 1];
+      return {time_values[i + 1], response_values[i + 1]};
     }
   }
 
   // If every response was already inside the tolerance band,
   // the system was settled from the beginning
-  return time_values[0];
+  return {time_values.front(), response_values.front()};
 }
 
