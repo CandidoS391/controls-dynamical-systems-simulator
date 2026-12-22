@@ -27,7 +27,8 @@ configs/
     ├── nyquist_lag_design.json
     ├── nyquist_lead_lag_design.json
     ├── parameter_sensitivity.json
-    └── time_domain_performance.json
+    ├── time_domain_performance.json
+    └── time_domain_performance_csv.json
 ```
 
 ## Transfer function format
@@ -165,31 +166,51 @@ The expected sensitivity is $-2/(s+2)$. This analysis writes to the console.
 
 ## Time-domain performance
 
-Use `analysis.performance` to measure an inline, sampled response. The top-level
-`system` is still required. The measurements use only the supplied samples.
+Use `analysis.performance` to measure a sampled response. The top-level
+`system` is still required. Choose either inline samples or CSV input.
 
 | Field | Meaning |
 | --- | --- |
 | `enabled` | Optional Boolean. Defaults to `true` when the block is present. |
-| `time_values` | Required nonempty array of finite, strictly increasing times. |
-| `response_values` | Required array of finite response values, one per time sample. |
+| `time_values`, `response_values` | Inline input. Supply two nonempty arrays of finite numbers with equal length and strictly increasing times. |
+| `input_file` | CSV input path, relative to the process working directory if it is not absolute. |
+| `time_column`, `response_column` | Required for CSV input. Select two columns by case-sensitive header name. |
 | `settling_tolerance_percent` | Required finite positive percentage. Use `5` for a ±5% band. |
+| `response_output_file` | Optional CSV destination for the samples as `time,response` in the original input units. |
+| `metrics_output_file` | Optional CSV destination for the six measurements, settling tolerance, and event coordinates. Unavailable values are written as `NaN`. |
 
-Omit the block or set `"enabled": false` to skip these measurements. Run the
-[example](examples/time_domain_performance.json) from the repository root
-with a build that supports inline performance analysis.
+The CSV file needs a header and at least one data row. Each selected header
+name must appear once. Rows must match the header width, selected values must
+be finite numbers, and times must strictly increase. Quoted fields on one
+line are supported. The Euler and RK4 exporters use `time` with columns such
+as `x` for position or `q` for charge.
+
+Omit the block or set `"enabled": false` to skip these measurements. Build
+and run either the [inline example](examples/time_domain_performance.json)
+or the [CSV example](examples/time_domain_performance_csv.json) from the
+repository root. If `output/time_domain_response.csv` is absent, create it
+from the inline example's response export. The sample CSV is ignored by Git.
 
 ```sh
 make -C cpp
+mkdir -p output
 ./cpp/simulation configs/examples/time_domain_performance.json
+test -f output/time_domain_response.csv || cp output/performance_response.csv output/time_domain_response.csv
+./cpp/simulation configs/examples/time_domain_performance_csv.json
 ```
 
-The example reports a steady-state estimate of 10, overshoot of 2 (20%),
+Both examples report a steady-state estimate of 10, overshoot of 2 (20%),
 delay time of 3, rise time of 3, and settling time of 7. Times use the
 input time units. The final response sample serves as the steady-state
 estimate, so short or drifting records can produce misleading measurements.
 See the [C++ measurement overview](../cpp/README.md#numerical-integration-and-response-measurements)
 for the underlying analysis.
+
+The inline example exports both CSVs for the
+[Python plot](../python/README.md#plot-time-domain-performance). Either input
+mode accepts the same export fields. The destination directories must exist,
+and the configured exports must use separate paths from one another and from
+the CSV input.
 
 ## Frequency response format
 

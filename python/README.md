@@ -130,6 +130,29 @@ branch. Phase-margin annotations use unit-magnitude crossings bracketed by the
 samples. They are estimates from the exported sweep. Use Nyquist stability
 analysis for a closed-loop stability classification.
 
+## Plot time-domain performance
+
+From the repository root, build the engine and run the inline example to
+export its response samples and performance measurements.
+
+```sh
+make -C cpp
+mkdir -p output
+./cpp/simulation configs/examples/time_domain_performance.json
+python3 python/plotting/plot_performance_analysis.py --no-show
+```
+
+The plot overlays the final-sample estimate, sampled thresholds and events,
+and settling band. The figure summarizes the available measurements and
+labels unavailable ones. All geometry uses measurements exported by C++.
+The final sample estimates steady state for the supplied record.
+
+The defaults are `output/performance_response.csv`, `output/performance_metrics.csv`,
+and `output/performance_analysis.png`. Use `--response-csv`, `--metrics-csv`,
+and `--output` to change them. Both CSVs must come from the same run and
+can be exported from either inline or CSV-sourced data. Create any custom
+destination directories first.
+
 ## Other plotting scripts
 
 These scripts use CSVs from their corresponding C++ simulation or export

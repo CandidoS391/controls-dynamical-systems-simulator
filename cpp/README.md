@@ -168,7 +168,8 @@ physical `DynamicalSystem` models and transfer functions.
 coefficients and optional analysis blocks. It returns a `SimulationConfig`
 with a `TransferFunctionConfig` and optional `FrequencyResponseConfig`,
 `NyquistConfig`, `NyquistDesignConfig`, `FeedbackSystemConfig`, and
-`SensitivityConfig` settings. The driver constructs the plant from the
+`SensitivityConfig` settings, plus `PerformanceConfig` for sampled response
+samples. The driver constructs the plant from the
 validated `system` coefficients. It builds independent parameter models
 for general sensitivity or path models for the optional
 `FeedbackParameterSensitivityConfig`. The numerical classes work with C++
@@ -202,8 +203,8 @@ The executable prints the system name, poles, zeros, stability, system type,
 and DC gain. It exits with code `0` on success, `1` if loading or analysis
 fails, or `2` if the argument list is invalid. The basic example prints only the
 system summary. A configuration can enable frequency response, Nyquist stability,
-Nyquist design, feedback analysis, and independent parameter sensitivity in
-the same run.
+Nyquist design, feedback analysis, independent parameter sensitivity, and
+time-domain performance in the same run.
 
 Use `make -C cpp CXX=clang++` to select Clang. After editing headers, run
 `make -C cpp clean` followed by `make -C cpp` because the Makefile does not
@@ -291,6 +292,41 @@ normalization involves a zero nominal response or a parameterized zero
 feedback path. Omit the block or set `"enabled": false` to skip it.
 See the [configuration guide](../configs/README.md#combined-feedback-parameter-sensitivity)
 for the complete field layout.
+
+### Run time-domain performance analysis
+
+Supply `analysis.performance` with either inline `time_values` and
+`response_values` or CSV `input_file`, `time_column`, and `response_column`.
+Both forms require a positive `settling_tolerance_percent`. From the repository
+root, build and run either example.
+
+```sh
+make -C cpp
+./cpp/simulation configs/examples/time_domain_performance.json
+./cpp/simulation configs/examples/time_domain_performance_csv.json
+```
+
+`PerformanceAnalysis` uses the final response sample as its steady-state
+estimate. A short or drifting record can bias every measurement. Delay
+time uses the first sample at or beyond 50% of the final value, and rise
+time uses the interval between the 10% threshold sample and a later 90%
+threshold sample. The routine uses sample times without interpolation.
+Settling time starts at the first sample after the last excursion outside
+the tolerance band within the supplied record. The final sample is
+necessarily inside its own band, so even an unsettled response can produce
+a reported settling time.
+
+With a zero or near-zero final value (magnitude below `1e-8`), the existing
+methods report overshoot, percentage overshoot, delay, rise, and settling
+measurements as undefined. A record without a later 90% sample can still
+produce the other measurements. See the
+[configuration guide](../configs/README.md#time-domain-performance) for
+the field layout.
+
+Set `response_output_file` or `metrics_output_file` to export sample data or
+measurements. The metrics export includes the peak and the actual sampled
+delay, rise, and settling coordinates. The inline example writes both CSVs
+for the [performance plot](../python/README.md#plot-time-domain-performance).
 
 ### Run the origin-limit regression
 
