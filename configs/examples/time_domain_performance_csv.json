@@ -1,0 +1,16 @@
+{
+  "system": {
+    "name": "Example plant",
+    "numerator": [1.0],
+    "denominator": [1.0, 1.0]
+  },
+  "analysis": {
+    "performance": {
+      "enabled": true,
+      "input_file": "output/time_domain_response.csv",
+      "time_column": "time",
+      "response_column": "response",
+      "settling_tolerance_percent": 5
+    }
+  }
+}
