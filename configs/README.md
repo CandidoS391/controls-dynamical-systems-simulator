@@ -5,7 +5,8 @@ Toolkit. JSON keeps model parameters separate from C++ source in a readable,
 machine-parseable format. Pass a configuration file to the C++ executable to
 analyze a transfer function and run any enabled frequency response, Nyquist
 stability, [Nyquist design](#nyquist-design), [feedback system](#feedback-system),
-and [parameter sensitivity](#parameter-sensitivity) analyses in one invocation.
+[parameter sensitivity](#parameter-sensitivity), and
+[time-domain performance](#time-domain-performance) analyses in one invocation.
 The feedback and sensitivity examples require an executable built with those
 analysis features.
 See the [project README](../README.md) for the broader project scope.
@@ -25,7 +26,8 @@ configs/
     ├── nyquist_lead_design.json
     ├── nyquist_lag_design.json
     ├── nyquist_lead_lag_design.json
-    └── parameter_sensitivity.json
+    ├── parameter_sensitivity.json
+    └── time_domain_performance.json
 ```
 
 ## Transfer function format
@@ -160,6 +162,34 @@ make -C cpp
 ```
 
 The expected sensitivity is $-2/(s+2)$. This analysis writes to the console.
+
+## Time-domain performance
+
+Use `analysis.performance` to measure an inline, sampled response. The top-level
+`system` is still required. The measurements use only the supplied samples.
+
+| Field | Meaning |
+| --- | --- |
+| `enabled` | Optional Boolean. Defaults to `true` when the block is present. |
+| `time_values` | Required nonempty array of finite, strictly increasing times. |
+| `response_values` | Required array of finite response values, one per time sample. |
+| `settling_tolerance_percent` | Required finite positive percentage. Use `5` for a ±5% band. |
+
+Omit the block or set `"enabled": false` to skip these measurements. Run the
+[example](examples/time_domain_performance.json) from the repository root
+with a build that supports inline performance analysis.
+
+```sh
+make -C cpp
+./cpp/simulation configs/examples/time_domain_performance.json
+```
+
+The example reports a steady-state estimate of 10, overshoot of 2 (20%),
+delay time of 3, rise time of 3, and settling time of 7. Times use the
+input time units. The final response sample serves as the steady-state
+estimate, so short or drifting records can produce misleading measurements.
+See the [C++ measurement overview](../cpp/README.md#numerical-integration-and-response-measurements)
+for the underlying analysis.
 
 ## Frequency response format
 
@@ -380,10 +410,10 @@ $$
 
 `ConfigLoader::LoadSimulationConfig()` validates the JSON and returns a
 `SimulationConfig` with a required `TransferFunctionConfig` and optional
-`FrequencyResponseConfig`, `NyquistConfig`, `NyquistDesignConfig`, and
-`FeedbackSystemConfig` and `SensitivityConfig` settings. The driver constructs
-the plant from `system`, creates the separate parameterized models where
-configured, and runs the enabled analyses.
+`FrequencyResponseConfig`, `NyquistConfig`, `NyquistDesignConfig`,
+`FeedbackSystemConfig`, `SensitivityConfig`, and `PerformanceConfig` settings.
+The driver constructs the plant from `system`, creates the separate
+parameterized models where configured, and runs the enabled analyses.
 
 The loader uses the header-only `nlohmann/json` library. The Makefile locates
 the headers through Homebrew's `nlohmann-json` formula. See the

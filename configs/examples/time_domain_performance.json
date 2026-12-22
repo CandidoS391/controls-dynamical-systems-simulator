@@ -1,0 +1,15 @@
+{
+  "system": {
+    "name": "Example plant",
+    "numerator": [1.0],
+    "denominator": [1.0, 1.0]
+  },
+  "analysis": {
+    "performance": {
+      "enabled": true,
+      "time_values": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+      "response_values": [0, 1, 2, 5, 9, 12, 11, 10, 10, 10],
+      "settling_tolerance_percent": 5
+    }
+  }
+}
