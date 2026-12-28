@@ -1,0 +1,30 @@
+{
+  "simulation": {
+    "name": "Forced oscillator with rectangular pulse",
+    "model_type": "forced_oscillator",
+    "parameters": {
+      "damping_coefficient": 0.3,
+      "stiffness": 1.0
+    },
+    "input_signal": {
+      "type": "impulse",
+      "amplitude": 1.0,
+      "start_time": 5.0,
+      "end_time": 10.0
+    },
+    "initial_state": [0.0, 0.0],
+    "start_time": 0.0,
+    "end_time": 50.0,
+    "time_step": 0.01,
+    "integration_methods": [
+      {
+        "method": "euler",
+        "output_file": "output/pulse_response_euler.csv"
+      },
+      {
+        "method": "rk4",
+        "output_file": "output/pulse_response_rk4.csv"
+      }
+    ]
+  }
+}

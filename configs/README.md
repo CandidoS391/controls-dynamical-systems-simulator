@@ -2,7 +2,8 @@
 
 This directory holds example JSON inputs for the Computational Systems and EM
 Toolkit. JSON keeps model parameters separate from C++ source in a readable,
-machine-parseable format. Pass a configuration file to the C++ executable to
+machine-parseable format. The executable can run a [physical simulation](#physical-simulations)
+on its own or alongside a transfer function. Pass a configuration file to
 analyze a transfer function and run any enabled frequency response, Nyquist
 stability, [Nyquist design](#nyquist-design), [feedback system](#feedback-system),
 [parameter sensitivity](#parameter-sensitivity), and
@@ -19,21 +20,75 @@ configs/
 └── examples/
     ├── basic_transfer_function.json
     ├── basic_feedback_system.json
+    ├── damped_oscillator.json
     ├── feedback_parameter_sensitivity.json
+    ├── first_order_decay.json
+    ├── forced_oscillator_constant.json
+    ├── forced_oscillator_impulse.json
+    ├── forced_oscillator_ramp.json
+    ├── forced_oscillator_sine.json
+    ├── forced_oscillator_step.json
+
     ├── frequency_response.json
+    ├── harmonic_oscillator.json
     ├── nyquist_analysis.json
     ├── nyquist_gain_factor_design.json
     ├── nyquist_lead_design.json
     ├── nyquist_lag_design.json
     ├── nyquist_lead_lag_design.json
     ├── parameter_sensitivity.json
+    ├── rlc_circuit_step.json
     ├── time_domain_performance.json
     └── time_domain_performance_csv.json
 ```
 
+## Physical simulations
+
+Run an example from the repository root. Each example writes separate Euler
+and RK4 CSVs under `output/`, replacing existing files at those paths.
+
+```bash
+make -C cpp
+./cpp/simulation configs/examples/forced_oscillator_sine.json
+./cpp/simulation configs/examples/rlc_circuit_step.json
+```
+
+The top-level `simulation` object supplies `name`, `model_type`, `parameters`,
+`initial_state`, `start_time`, `end_time`, `time_step` and `integration_methods`.
+Each method entry pairs `method` (`euler` or `rk4`) with a distinct `output_file`.
+Both methods start from the same state and shorten the last step as needed
+to reach the specified end time.
+
+Driven models also require `simulation.input_signal`. Omit it for autonomous
+models. All parameter values and initial states must be finite.
+
+| Model | Physical parameters | Initial state | CSV |
+| --- | --- | --- | --- |
+| `forced_oscillator` | Nonnegative `damping_coefficient`, positive `stiffness` | Position and velocity | `time,x,v` |
+| `rlc_circuit` | Nonnegative `resistance`, positive `inductance` and `capacitance` | Charge and current | `time,q,i` |
+
+The signal supplies force per unit mass or series circuit voltage. Its times
+use the simulation clock. Amplitude and slope may be signed or zero.
+
+| `input_signal.type` | Other required fields | Behavior |
+| --- | --- | --- |
+| `constant` | `amplitude` | Constant throughout the simulation |
+| `step` | `amplitude`, `start_time` | Zero before the start, then the specified amplitude |
+| `ramp` | `slope`, `start_time` | Linear increase or decrease from zero at the start |
+| `sine` | `amplitude`, positive `angular_frequency` | $A\sin(\omega t)$ with angular frequency in rad/s |
+| `impulse` | `amplitude`, `start_time`, `end_time` | Rectangular pulse with positive duration, including both endpoints |
+
+**Sampling limits.** The pulse has finite height and width. Its continuous
+area is amplitude times duration and it does not implement a Dirac delta.
+Euler samples the input at the start of each step. RK4 also samples the
+midpoint and endpoint. Neither method splits a step at a switch. A jump
+can reduce accuracy even on a grid boundary, and a narrow pulse can fall
+between all samples. Use several steps across the pulse and compare results
+after halving the step size.
+
 ## Transfer function format
 
-The root JSON object contains a `system` object with these fields.
+For transfer function analysis, supply a top-level `system` object with these fields.
 
 | Field | JSON type | Meaning |
 | --- | --- | --- |
@@ -430,7 +485,7 @@ $$
 ## C++ integration
 
 `ConfigLoader::LoadSimulationConfig()` validates the JSON and returns a
-`SimulationConfig` with a required `TransferFunctionConfig` and optional
+`SimulationConfig` with a transfer function, a physical simulation, or both, and optional
 `FrequencyResponseConfig`, `NyquistConfig`, `NyquistDesignConfig`,
 `FeedbackSystemConfig`, `SensitivityConfig`, and `PerformanceConfig` settings.
 The driver constructs the plant from `system`, creates the separate

@@ -1,0 +1,23 @@
+{
+  "simulation": {
+    "name": "Harmonic oscillator",
+    "model_type": "harmonic_oscillator",
+    "parameters": {
+      "angular_frequency": 1.0
+    },
+    "initial_state": [1.0, 0.0],
+    "start_time": 0.0,
+    "end_time": 10.0,
+    "time_step": 0.01,
+    "integration_methods": [
+      {
+        "method": "euler",
+        "output_file": "output/harmonic_oscillator_euler.csv"
+      },
+      {
+        "method": "rk4",
+        "output_file": "output/harmonic_oscillator_rk4.csv"
+      }
+    ]
+  }
+}

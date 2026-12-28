@@ -1,0 +1,23 @@
+{
+  "simulation": {
+    "name": "First-order decay",
+    "model_type": "first_order_decay",
+    "parameters": {
+      "decay_rate": 0.5
+    },
+    "initial_state": [10.0],
+    "start_time": 0.0,
+    "end_time": 10.0,
+    "time_step": 0.01,
+    "integration_methods": [
+      {
+        "method": "euler",
+        "output_file": "output/decay_euler.csv"
+      },
+      {
+        "method": "rk4",
+        "output_file": "output/decay_rk4.csv"
+      }
+    ]
+  }
+}
