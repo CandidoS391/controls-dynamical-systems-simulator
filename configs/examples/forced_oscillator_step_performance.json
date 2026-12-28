@@ -1,0 +1,39 @@
+{
+  "simulation": {
+    "name": "Forced oscillator with step input",
+    "model_type": "forced_oscillator",
+    "parameters": {
+      "damping_coefficient": 0.3,
+      "stiffness": 1.0
+    },
+    "input_signal": {
+      "type": "step",
+      "amplitude": 1.0,
+      "start_time": 0.0
+    },
+    "initial_state": [0.0, 0.0],
+    "start_time": 0.0,
+    "end_time": 50.0,
+    "time_step": 0.01,
+    "integration_methods": [
+      {
+        "method": "euler",
+        "output_file": "output/forced_oscillator_step_euler.csv"
+      },
+      {
+        "method": "rk4",
+        "output_file": "output/forced_oscillator_step_rk4.csv"
+      }
+    ]
+  },
+  "analysis": {
+    "performance": {
+      "enabled": true,
+      "simulation_method": "rk4",
+      "response_column": "x",
+      "settling_tolerance_percent": 5,
+      "response_output_file": "output/forced_oscillator_step_response.csv",
+      "metrics_output_file": "output/forced_oscillator_step_metrics.csv"
+    }
+  }
+}

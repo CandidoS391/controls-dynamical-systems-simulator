@@ -1,0 +1,40 @@
+{
+  "simulation": {
+    "name": "Series RLC circuit with step input",
+    "model_type": "rlc_circuit",
+    "parameters": {
+      "resistance": 0.3,
+      "inductance": 1.0,
+      "capacitance": 1.0
+    },
+    "input_signal": {
+      "type": "step",
+      "amplitude": 1.0,
+      "start_time": 0.0
+    },
+    "initial_state": [0.0, 0.0],
+    "start_time": 0.0,
+    "end_time": 50.0,
+    "time_step": 0.01,
+    "integration_methods": [
+      {
+        "method": "euler",
+        "output_file": "output/rlc_circuit_step_euler.csv"
+      },
+      {
+        "method": "rk4",
+        "output_file": "output/rlc_circuit_step_rk4.csv"
+      }
+    ]
+  },
+  "analysis": {
+    "performance": {
+      "enabled": true,
+      "simulation_method": "euler",
+      "response_column": "q",
+      "settling_tolerance_percent": 5,
+      "response_output_file": "output/rlc_circuit_step_response.csv",
+      "metrics_output_file": "output/rlc_circuit_step_metrics.csv"
+    }
+  }
+}

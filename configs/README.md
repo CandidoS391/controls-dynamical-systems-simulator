@@ -28,7 +28,7 @@ configs/
     ├── forced_oscillator_ramp.json
     ├── forced_oscillator_sine.json
     ├── forced_oscillator_step.json
-
+    ├── forced_oscillator_step_performance.json
     ├── frequency_response.json
     ├── harmonic_oscillator.json
     ├── nyquist_analysis.json
@@ -38,45 +38,88 @@ configs/
     ├── nyquist_lead_lag_design.json
     ├── parameter_sensitivity.json
     ├── rlc_circuit_step.json
+    ├── rlc_circuit_step_performance.json
     ├── time_domain_performance.json
     └── time_domain_performance_csv.json
 ```
 
 ## Physical simulations
 
-Run an example from the repository root. Each example writes separate Euler
-and RK4 CSVs under `output/`, replacing existing files at those paths.
+Run either example from the repository root. Both write separate Euler and
+RK4 CSVs under `output/`, replacing existing files at those paths.
 
 ```bash
 make -C cpp
+mkdir -p output
 ./cpp/simulation configs/examples/forced_oscillator_sine.json
 ./cpp/simulation configs/examples/rlc_circuit_step.json
 ```
 
-The top-level `simulation` object supplies `name`, `model_type`, `parameters`,
-`initial_state`, `start_time`, `end_time`, `time_step` and `integration_methods`.
-Each method entry pairs `method` (`euler` or `rk4`) with a distinct `output_file`.
-Both methods start from the same state and shorten the last step as needed
-to reach the specified end time.
+Use `simulation` alone for a standalone run. Add a top-level `analysis` object
+to [measure a simulated state](#time-domain-performance). A top-level `system`
+can define an independent transfer function in the same file. Its coefficients
+do not set the physical model or its input.
 
-Driven models also require `simulation.input_signal`. Omit it for autonomous
-models. All parameter values and initial states must be finite.
+For example, this complete configuration requests one integrator.
 
-| Model | Physical parameters | Initial state | CSV |
+```json
+{
+  "simulation": {
+    "name": "Free vibration",
+    "model_type": "harmonic_oscillator",
+    "parameters": { "angular_frequency": 1.0 },
+    "initial_state": [1.0, 0.0],
+    "start_time": 0.0,
+    "end_time": 10.0,
+    "time_step": 0.01,
+    "integration_methods": [
+      { "method": "rk4", "output_file": "output/free_vibration_rk4.csv" }
+    ]
+  }
+}
+```
+
+Give each run a nonempty `name`. All numeric fields must be finite.
+`initial_state` specifies the state **at** `start_time` in the order below.
+Keep time and physical units consistent. The oscillator coefficients assume
+unit mass or normalization by mass. See the [governing equations](../cpp/README.md#state-signals-and-physical-models).
+
+| `model_type` | Fields in `parameters` | `initial_state` | CSV |
 | --- | --- | --- | --- |
-| `forced_oscillator` | Nonnegative `damping_coefficient`, positive `stiffness` | Position and velocity | `time,x,v` |
-| `rlc_circuit` | Nonnegative `resistance`, positive `inductance` and `capacitance` | Charge and current | `time,q,i` |
+| [`first_order_decay`](examples/first_order_decay.json) | Positive `decay_rate` | $[x_0]$ | `time,x` |
+| [`harmonic_oscillator`](examples/harmonic_oscillator.json) | Positive `angular_frequency` in rad/s | $[x_0,v_0]$ | `time,x,v` |
+| [`damped_oscillator`](examples/damped_oscillator.json) | Nonnegative `damping_coefficient`, positive `stiffness` | $[x_0,v_0]$ | `time,x,v` |
+| [`forced_oscillator`](examples/forced_oscillator_step.json) | Nonnegative `damping_coefficient`, positive `stiffness` | $[x_0,v_0]$ | `time,x,v` |
+| [`rlc_circuit`](examples/rlc_circuit_step.json) | Nonnegative `resistance`, positive `inductance` and `capacitance` | $[q_0,i_0]$ | `time,q,i` |
 
-The signal supplies force per unit mass or series circuit voltage. Its times
-use the simulation clock. Amplitude and slope may be signed or zero.
+Set `end_time` greater than `start_time` and `time_step` strictly positive.
+The engine rejects unrepresentable time grids and limits each method to
+10,000,000 steps. It includes both endpoints, shortening the final step
+when necessary. A step at least as long as the interval produces two rows
+of samples.
+
+List `euler`, `rk4` or both once each in `integration_methods`. Each entry
+needs its own nonempty `output_file` path. Relative paths start at the
+working directory. Create parent directories before running C++. Both
+methods use the same initial state and sample times.
+
+### Input signals
+
+Supply `simulation.input_signal` for `forced_oscillator` and `rlc_circuit`
+only. Set `type` and the corresponding fields directly in this object,
+for example `{"type": "step", "amplitude": 1.0, "start_time": 0.5}`.
+The signal supplies force per unit mass or series circuit voltage. Signal
+times use the simulation clock, so a step starting before the initial
+time is already active at the first sample. Amplitude and slope may be signed
+or zero.
 
 | `input_signal.type` | Other required fields | Behavior |
 | --- | --- | --- |
-| `constant` | `amplitude` | Constant throughout the simulation |
-| `step` | `amplitude`, `start_time` | Zero before the start, then the specified amplitude |
-| `ramp` | `slope`, `start_time` | Linear increase or decrease from zero at the start |
-| `sine` | `amplitude`, positive `angular_frequency` | $A\sin(\omega t)$ with angular frequency in rad/s |
-| `impulse` | `amplitude`, `start_time`, `end_time` | Rectangular pulse with positive duration, including both endpoints |
+| [`constant`](examples/forced_oscillator_constant.json) | `amplitude` | Constant throughout the simulation |
+| [`step`](examples/forced_oscillator_step.json) | `amplitude`, `start_time` | Zero before the start, then the specified amplitude |
+| [`ramp`](examples/forced_oscillator_ramp.json) | `slope`, `start_time` | Zero before the start, then $m(t-t_0)$ |
+| [`sine`](examples/forced_oscillator_sine.json) | `amplitude`, positive `angular_frequency` | $A\sin(\omega t)$ with angular frequency in rad/s |
+| [`impulse`](examples/forced_oscillator_impulse.json) | `amplitude`, `start_time`, `end_time` | Amplitude $A$ on the closed interval from start to end, zero elsewhere. End must exceed start. |
 
 **Sampling limits.** The pulse has finite height and width. Its continuous
 area is amplitude times duration and it does not implement a Dirac delta.
@@ -84,7 +127,7 @@ Euler samples the input at the start of each step. RK4 also samples the
 midpoint and endpoint. Neither method splits a step at a switch. A jump
 can reduce accuracy even on a grid boundary, and a narrow pulse can fall
 between all samples. Use several steps across the pulse and compare results
-after halving the step size.
+after halving the step size. See the [convergence check](../cpp/README.md#numerical-convergence).
 
 ## Transfer function format
 
@@ -204,8 +247,8 @@ $$
 | `a_1`, `a_2`, `a_3`, `a_4` | Required nonempty arrays of finite coefficients in descending powers of $s$. Use `[0]` for a zero polynomial. |
 
 The combined denominator $A_3+kA_4$ must be nonzero at the nominal parameter.
-The top-level `system` remains required and describes a separately specified
-plant. The executable prints the nominal $T(s,k)$ and its normalized sensitivity
+The configuration must include a top-level `system` or `simulation`. The
+parameterized model is independent of both. The executable prints the nominal $T(s,k)$ and its normalized sensitivity
 $(k/T)\,\partial T/\partial k$. A zero nominal transfer function makes this
 sensitivity undefined. Omit the block or set `"enabled": false` to skip it.
 
@@ -221,8 +264,9 @@ The expected sensitivity is $-2/(s+2)$. This analysis writes to the console.
 
 ## Time-domain performance
 
-Use `analysis.performance` to measure a sampled response. The top-level
-`system` is still required. Choose either inline samples or CSV input.
+Use `analysis.performance` to measure a sampled response. Choose exactly
+one source from inline samples, an existing CSV, or a state from the current
+simulation. A top-level `simulation` can run without a transfer function.
 
 | Field | Meaning |
 | --- | --- |
@@ -230,11 +274,37 @@ Use `analysis.performance` to measure a sampled response. The top-level
 | `time_values`, `response_values` | Inline input. Supply two nonempty arrays of finite numbers with equal length and strictly increasing times. |
 | `input_file` | CSV input path, relative to the process working directory if it is not absolute. |
 | `time_column`, `response_column` | Required for CSV input. Select two columns by case-sensitive header name. |
+| `simulation_method`, `response_column` | Select `euler` or `rk4` from the configured integration methods and a state from the same simulation. Omit `input_file` and `time_column`. |
 | `settling_tolerance_percent` | Required finite positive percentage. Use `5` for a ±5% band. |
 | `response_output_file` | Optional CSV destination for the samples as `time,response` in the original input units. |
 | `metrics_output_file` | Optional CSV destination for the six measurements, settling tolerance, and event coordinates. Unavailable values are written as `NaN`. |
 
-The CSV file needs a header and at least one data row. Each selected header
+For simulation input, select `x` for first-order decay, `x` or `v` for
+oscillators, and `q` or `i` for RLC circuits. The engine retains the
+selected samples in memory and analyzes them after all methods finish.
+The [oscillator example](examples/forced_oscillator_step_performance.json)
+measures RK4 position and the [RLC example](examples/rlc_circuit_step_performance.json)
+measures Euler charge. Both export the response and metrics separately.
+
+For example, the following top-level `analysis` block works alongside a
+forced oscillator simulation that includes RK4. The export fields can be
+omitted for console measurements only.
+
+```json
+{
+  "analysis": {
+    "performance": {
+      "simulation_method": "rk4",
+      "response_column": "x",
+      "settling_tolerance_percent": 5,
+      "response_output_file": "output/forced_oscillator_step_response.csv",
+      "metrics_output_file": "output/forced_oscillator_step_metrics.csv"
+    }
+  }
+}
+```
+
+For CSV input, the file needs a header and at least one data row. Each selected header
 name must appear once. Rows must match the header width, selected values must
 be finite numbers, and times must strictly increase. Quoted fields on one
 line are supported. The Euler and RK4 exporters use `time` with columns such
@@ -257,15 +327,15 @@ test -f output/time_domain_response.csv || cp output/performance_response.csv ou
 Both examples report a steady-state estimate of 10, overshoot of 2 (20%),
 delay time of 3, rise time of 3, and settling time of 7. Times use the
 input time units. The final response sample serves as the steady-state
-estimate, so short or drifting records can produce misleading measurements.
+estimate. This does not establish convergence for periodic, divergent, short,
+or sparsely sampled responses.
 See the [C++ measurement overview](../cpp/README.md#numerical-integration-and-response-measurements)
 for the underlying analysis.
 
 The inline example exports both CSVs for the
-[Python plot](../python/README.md#plot-time-domain-performance). Either input
-mode accepts the same export fields. The destination directories must exist,
-and the configured exports must use separate paths from one another and from
-the CSV input.
+[Python plot](../python/README.md#plot-time-domain-performance). All three
+sources accept the same export fields. The destination directories must exist.
+Use distinct paths for performance exports, simulation outputs and CSV input.
 
 ## Frequency response format
 
@@ -488,8 +558,8 @@ $$
 `SimulationConfig` with a transfer function, a physical simulation, or both, and optional
 `FrequencyResponseConfig`, `NyquistConfig`, `NyquistDesignConfig`,
 `FeedbackSystemConfig`, `SensitivityConfig`, and `PerformanceConfig` settings.
-The driver constructs the plant from `system`, creates the separate
-parameterized models where configured, and runs the enabled analyses.
+The driver constructs the plant when `system` is present, runs the physical
+model when `simulation` is present, and evaluates the enabled analyses.
 
 The loader uses the header-only `nlohmann/json` library. The Makefile locates
 the headers through Homebrew's `nlohmann-json` formula. See the
