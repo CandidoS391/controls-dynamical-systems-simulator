@@ -119,6 +119,7 @@ After completing a task, summarize:
 - Do not commit or push without explicit authorization.
 - Do not force-push, rewrite commit history, or amend existing commits without authorization.
 - Do not modify Git author identities or global Git configuration.
+Whenever multiple edits are made in different directories, and when it comes times to commit/push over the changes, separate the edits into different commits for each respective changed directory.
 
 ### Commit Messages
 
