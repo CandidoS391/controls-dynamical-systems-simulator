@@ -60,112 +60,128 @@ In terms of representation, control systems and their physical components are re
 With each representation being implemented in this project.
 
 # Dynamical Systems and Oscillators
-Using Euler's and RK4 Integration, Ordinary Differential Equations are solved numerically and produce the behvaior of dynamical systems that are shown through time-domain plots and phase portraits.
+The C++ engine integrates a physical model from an initial state using
+explicit Euler, fourth-order Runge–Kutta (RK4), or both. Python reads the
+resulting CSV files to plot each state over time and, for two-state models,
+a phase portrait.
 
-Below are the main oscillators being studied using this numerical simulator:
+## Run a physical simulation
+
+With the [C++ build tools](cpp/README.md#compilation-and-execution) and
+[Python environment](python/README.md#set-up-python) ready, run this example
+from the repository root. It compares both integrators for a forced
+oscillator with a step input and measures the RK4 position response.
+
+```sh
+make -C cpp
+mkdir -p output
+./cpp/simulation configs/examples/forced_oscillator_step_performance.json
+python3 python/plotting/plot_physical_simulation.py \
+  --config configs/examples/forced_oscillator_step_performance.json --no-show
+```
+
+The [configuration guide](configs/README.md#physical-simulations) covers
+standalone models and combined analyses. See the [C++ guide](cpp/README.md#numerical-convergence)
+for step-size checks, the [Python guide](python/README.md#plot-physical-simulations)
+for plotting options, and the [output guide](output/README.md#physical-simulation-outputs)
+for the generated files. The performance analysis uses the final sample as
+a reference. A reported settling time describes only the recorded interval.
+
+## First-order decay
+
+For a positive decay rate $k$ and initial value $x(t_0)=x_0$,
+
+$$
+\dot{x}=-kx, \qquad x(t)=x_0 e^{-k(t-t_0)}.
+$$
+
+The [decay example](configs/examples/first_order_decay.json) starts at
+$x_0=10$ with $k=0.5$. Its exact solution provides a simple numerical check.
 
 ## The Harmonic Oscillator
-defined as:
+
+The ideal undamped oscillator has angular frequency $\omega_0$ and obeys
 
 $$
-\frac{\mathrm{d}x}{\mathrm{d}t} + kx = 0
+\ddot{x}+\omega_0^2 x=0.
 $$
 
-For $x(t)$ is the position at time $t$, $x'(t)$ represents the velocity, and $x''(t)$ is the acceleration at that time. Meanwhile $k$ represents the stiffness or restoring force coefficient of the oscillator. 
-
-Here, the harmonic oscillator represents an ideal spring-mass system with energy being lost. As total energy remains constant, that leads in itself to a constant amplitude, which ultimately leads to the oscillator to continue oscillating forever.
+The state contains position $x$ and velocity $v=\dot{x}$. The exact solution
+conserves energy and oscillates at constant amplitude. Numerical integration
+can introduce amplitude and phase errors.
 
 This type of oscillator applies to various physical systems like a mass attached to a spring, a pendulum (with a small-angle approximation), and ideal LC circuits in electrical engineering.
 
 ## The Damped Oscillator
-defined as:
 
 $$
-\frac{\mathrm{d}^2 x}{\mathrm{d}t^2} + c\frac{\mathrm{d}x}{\mathrm{d}t} + kx = 0
+\ddot{x}+c\dot{x}+kx=0.
 $$
 
-Here with constants $c$ and $k$ representing the damping and stiffness coefficient respectively, now this oscillator represents a spring-mass system with some friction or resistance added on. With this friction applied, it causes the oscillator to lose energy and amplitude, causing motion to settle to equilibrium as $t \to \infty$, for $t$ denotes time.
-
-As within the real-world, most phyiscal systems experience some form of damping - whether it is underdamped, or overdamped - the damped oscillator serves as the basis for stability analysis with many applications being found in the suspension of a car, RLC circuits with resistance, and in Mechanical vibrations with friction. 
+The coefficients $c$ and $k$ describe damping and stiffness per unit mass.
+For $c>0$ and $k>0$, damping dissipates energy and the unforced motion
+approaches equilibrium. Depending on the coefficients, motion can be
+underdamped, critically damped, or overdamped. Examples include vehicle
+suspensions and mechanical vibrations with friction. Setting $c=0$ recovers
+the harmonic oscillator with $\omega_0=\sqrt{k}$.
 
 ## The Forced Oscillator
-defined as:
 
 $$
-\frac{\mathrm{d}^2 x}{dt^2} + c\frac{\mathrm{d}x}{\mathrm{d}t} + kx = A\sin{\omega t}
+\ddot{x}+c\dot{x}+kx=u(t).
 $$
 
-For $A$ is the forcing amplitude, and $\omega$ is the forcing angular frequency.
-
-Here a damped system much like the oscillator in the previous section is subjected to some form of external input, such as the motion caused by an earthquake, or the driving AC voltage to an electrical circuit.
-
-For this oscillator, the behaviors studied form the basis of control system theory as given some external input, the responses of the system such as the steady-state response (which studies the response of the system that does not approach 0) or the transient response (the complete opposite of the steady-state) can be studied to specify the control system performance.
+The input $u(t)$ is the applied force per unit mass. A step can reveal
+overshoot and settling behavior. Sinusoidal forcing can sustain oscillations
+after transients decay, so the response need not approach a constant value.
 
 # The Input Signals
-This simulator besides oscillators also supports several input signal models that can be applied to the forced dynamical systems represented by the forced oscillator. These include the:
+
+The forced oscillator and [series RLC circuit](#the-rlc-circuit) accept the
+same five signal types. The circuit interprets the input as voltage. Signal
+times refer to the simulation clock.
 
 ## Sine Signal
-A sinusoidial input models periodic forcing applied to a system and is Denoted as:
-
-```math
-u(t)=A\sin(\omega t)
-```
-
-This signal is commonly used to study oscillatory behavior, resonance and frequency-dependent responses. Here, the amplitude $A$ controls the strenght of the forcing while the angular frequency $\omega$ determines how rapid the input oscillates. this signal has applications in:
-
-- Mechanical vibrations
-- AC electrical circuits
-- Resonance Studies
-
-## The Step Signal
-A step response is used to measure how a dynamical system reacts to a sudden change in input. It is represented by the **Unit Step Function**, denoted as $u(t - t_0)$ and defined by:
+The `sine` input models periodic forcing with amplitude $A$ and angular
+frequency $\omega$.
 
 $$
-u(t - t_0) =
+u(t)=A\sin(\omega t).
+$$
+
+Sinusoidal excitation is useful for studying mechanical vibrations,
+resonance and the frequency dependence of AC circuit responses.
+
+## The Step Signal
+The `step` input switches to amplitude $A$ at $t_0$. Setting $A=1$ gives
+a unit step.
+
+$$
+u(t)=
 \begin{cases}
-0 \quad & t \le 0 \\
-1 \quad & t > 0
+0 & t<t_0 \\
+A & t\ge t_0.
 \end{cases}
 $$
 
-The step response is one of the most important tools in control systems engineering because it provides insight into a system's transient and steady-state behavior. For instance depending on the system's parameters, the response may exhibit behaviors such as:
-
-- Overshooting
-- Oscillations
-- Settling Behavior
-- Steady-State error
-
-And it is used to study:
-
-- Rise Time
-- Peak Time
-- Maximum Overshoot
-- Settling Timne
-- Steady-State Value
-
-The applications of this signal include:
-
-- Control-system testing
-- Setpoint changes
-- Motor Activation
-- Stability Analyis
+Step tests model abrupt changes such as a new setpoint or motor activation.
+Rise time, peak time, overshoot and settling time describe the transient
+response. Oscillations can help identify damping. When a limiting output
+exists, comparing it with the reference gives the steady-state tracking
+error. A finite step test alone cannot establish stability.
 
 ## The Constant Signal
-A constant signal applies a fixed input to the system for the whole duration of the simulation. It is denoted as:
+The `constant` input applies a fixed amplitude throughout the simulation.
 
 $$
 u(t) = A
 $$
 
-this type of forcing is useful for stduying equilibrium behavior and long-term steady state responses, with applications including:
-
-- Static loading
-- constant force analysis
-- DC voltage inputs
-- Equilibrium studies
+Static loads, constant forces and DC voltage inputs provide examples
+for studying equilibrium and long-term behavior.
 
 ## The Ramp Signal
-A ramp signal increases linearly with time after a specified starting point and is denoted as:
+The `ramp` input changes linearly with slope $m$ starting at $t_0$.
 
 $$
 u(t) =
@@ -175,15 +191,12 @@ m(t - t_0) \quad t \ge t_0
 \end{cases}
 $$
 
-Unlike a step input, a ramp input grows gradually and continuously. Ramp responses are frequently used in control engineering to evaluate a system's ability to track changing inputs and to study steady-state tracking error. Applications include:
-
-- Tracking performance analysis
-- Guidance Systems
-- Motion control
-- Slowly increasing loads
+The ramp is continuous at its start time. Guidance and motion-control
+systems use ramp tests to study tracking error with a changing reference.
+A ramp can also model a gradually increasing load.
 
 ## The Pulse Signal
-A pulse signal applies a temporary input to the system for a finite duration (i.e from $t_{start}$ to $t_{end}$) before returning to zero. Such signal can be denoted as:
+A pulse applies an input of amplitude $A$ over a finite interval.
 
 $$
 u(t) =
@@ -194,12 +207,12 @@ A \quad t_{start} \le t \le t_{end} \\
 \end{cases}
 $$
 
-This type of signal is useful for studying transient effects, distrubances, and the natural response of a system after external forcing is removed. Short pulse can also approximate impulse-like excitations. Applications include:
-
-- Disturbance rejection studies
-- Impact and shock loading
-- Transient analysis
-- Impulse-response approximations
+The configuration calls this signal `impulse`. It is a finite rectangular
+pulse with both endpoints included. Its area depends on amplitude and
+duration. A fixed-step integrator can miss a pulse entirely if no derivative
+evaluation falls inside the interval. Short pulses can approximate
+impulse-like excitations for studying impact loads, disturbance rejection
+and the transient response after the input ends.
 
 # The Transfer Function
 Besides Dynamical systems and oscillators, this project also covers transfer functions which describes the relationship between a system's input and output within an $s$-plane, found by transforming its given differential equation into an algebraic equation using a Laplace transform. By doing such transformation, transfer functions provide a convenient way to analyze and design dynamic systems.
@@ -566,17 +579,17 @@ A **closed contour** in a complex plane is a continuous curve that begins and en
 Using where the contour is going, we can say that the contour in the $P(s)$-plane makes $n$ **positive encirclements** through the origin if there exists a line drawn from the origin to a point on the curve that rotates in a clockwise direction through $360n$ degrees going around the closed path. In an inverse way of thinking, if the path is traversed in a counter-clockwise direction, a **negative encirclement** is obtained. In total, **the total number of encirclements** $\mathbf{N_0}$ is equal to $\text{CW} - \text{CCW}$ encirclements.
 
 # The RLC Circuit
-So far, the only part of this project that is related to the Electromagnetic section and that is the RLC Circuit.
-
-An series RLC circuit is a fundamental electrical engineering system that is consists of a resistor $R$, an inductor $L$, and a capacitor $C$; and is governed by this differential equation:
+The toolkit models a resistor $R$, inductor $L$, and capacitor $C$ in series
+with an applied voltage $V(t)$. The capacitor charge $q$ satisfies
 
 $$
-L\frac{\mathrm{d}^2q}{\mathrm{d}t^2} + R\frac{\mathrm{d}q}{\mathrm{d}t} + \frac{1}{C}q = V(t)
+L\ddot{q}+R\dot{q}+\frac{q}{C}=V(t).
 $$
 
-for $q(t)$ is the electrical charge stored on the capacitor, $\frac{\mathrm{d}q}{\mathrm{d}t}$ is the circuit current, and $V(t)$ is the applied input voltage.
-
-Here, It is similar to the mechanical oscillator implemented via the forced oscillator in this project. So therefore with the existing numerical framework, the simulator can generate the circuit's step response and phase portrait the same way as a mechanical oscillator can be generated via both Euler's and RK4 Integration.
+The state consists of charge $q$ and current $i=\dot{q}$. As in the forced
+oscillator, the two state variables determine a phase portrait. The
+[RLC step example](configs/examples/rlc_circuit_step_performance.json)
+compares Euler and RK4 and measures the Euler charge response.
 
 # The Future of this Project
 This project is mean't to be a part of a set of other engineering simulations/modeling projects, including a thermodynamics calculator/modeling project, a vector mechanics project, and an electromagentic fields and waves project, just to name a few. As such stay tuned to these developments.
