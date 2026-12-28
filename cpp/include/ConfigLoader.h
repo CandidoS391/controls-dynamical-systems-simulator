@@ -138,6 +138,83 @@ struct PerformanceConfig {
   std::optional<std::string> metrics_output_file;
 };
 
+struct FirstOrderDecayConfig {
+  double decay_rate;
+};
+
+struct HarmonicOscillatorConfig {
+  double angular_frequency;
+};
+
+// Coefficients of x'' + c x' + k x = 0 for a unit mass.
+struct DampedOscillatorConfig {
+  double damping_coefficient;
+  double stiffness;
+};
+
+struct ConstantSignalConfig {
+  double amplitude;
+};
+
+struct StepSignalConfig {
+  double amplitude;
+  double start_time;
+};
+
+struct RampSignalConfig {
+  double slope;
+  double start_time;
+};
+
+struct SineSignalConfig {
+  double amplitude;
+  double angular_frequency;
+};
+
+// ImpulseSignal applies a rectangular pulse, including both endpoints.
+struct ImpulseSignalConfig {
+  double amplitude;
+  double start_time;
+  double end_time;
+};
+
+using InputSignalConfig =
+    std::variant<ConstantSignalConfig, StepSignalConfig, RampSignalConfig,
+                 SineSignalConfig, ImpulseSignalConfig>;
+
+struct ForcedOscillatorConfig {
+  double damping_coefficient;
+  double stiffness;
+  InputSignalConfig input_signal;
+};
+
+struct RLCCircuitConfig {
+  double resistance;
+  double inductance;
+  double capacitance;
+  InputSignalConfig input_signal;
+};
+
+enum class IntegrationMethod { kEuler, kRk4 };
+
+struct IntegrationConfig {
+  IntegrationMethod method;
+  std::string output_file;
+};
+
+struct PhysicalSimulationConfig {
+  std::string name;
+  std::variant<FirstOrderDecayConfig, HarmonicOscillatorConfig,
+               DampedOscillatorConfig, ForcedOscillatorConfig,
+               RLCCircuitConfig> model;
+  std::vector<double> initial_state;
+  double start_time;
+  double end_time;
+  double time_step;
+  std::size_t num_steps;  // Includes a shortened final step when needed.
+  std::vector<IntegrationConfig> integration_methods;
+};
+
 // Each optional analysis can be omitted or explicitly disabled.
 struct SimulationConfig {
     TransferFunctionConfig system;
@@ -147,6 +224,11 @@ struct SimulationConfig {
     std::optional<FeedbackSystemConfig> feedback_system;
     std::optional<SensitivityConfig> sensitivity;
     std::optional<PerformanceConfig> performance;
+    std::optional<PhysicalSimulationConfig> simulation;
+
+    // A validated transfer function always has a nonempty denominator.
+    // Keep the existing system field accessible to transfer function callers.
+    bool HasSystem() const { return !system.denominator.empty(); }
 };
 
 class ConfigLoader {
@@ -181,7 +263,7 @@ class ConfigLoader {
   public:
     // Extract the name, numerator, and denominator from the JSON system object.
     static TransferFunctionConfig LoadTransferFunctionConfig(const std::string& filename);
-    // Load the required system and optional analysis settings from a file.
+    // Load a transfer function, a physical simulation, or both.
     static SimulationConfig LoadSimulationConfig(const std::string& filename);
 };
 

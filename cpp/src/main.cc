@@ -8,6 +8,7 @@
 #include <cmath>
 #include <iomanip>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <variant>
 
@@ -1618,6 +1619,140 @@ void AnalyzeTimeDomainPerformance(const PerformanceConfig& config) {
   }
 }
 
+void RunTransferFunctionAnalyses(const SimulationConfig& config) {
+  const TransferFunction system(config.system.numerator,
+                                config.system.denominator);
+  const bool analyze_feedback =
+      config.feedback_system && config.feedback_system->enabled;
+  if (analyze_feedback) {
+    std::cout << "Open-loop forward path G(s)\n";
+  }
+  AnalyzeTransferFunction(system, config.system);
+
+  if (config.frequency_response && config.frequency_response->enabled) {
+    ExportFrequencyResponseData(system, *config.frequency_response);
+  }
+  if (config.nyquist && config.nyquist->enabled) {
+    ExportNyquistData(system, *config.nyquist);
+  }
+  if (config.nyquist_design && config.nyquist_design->enabled) {
+    ExportNyquistDesign(system, *config.nyquist_design);
+  }
+  if (analyze_feedback) {
+    try {
+      AnalyzeFeedbackSystem(system, *config.feedback_system);
+    } catch (const std::invalid_argument& error) {
+      throw std::runtime_error(
+          std::string("Feedback system analysis could not construct "
+                      "a transfer function: ") + error.what());
+    }
+  }
+}
+
+void ExportSimulation(const DynamicalSystem& system,
+                      const PhysicalSimulationConfig& config,
+                      const IntegrationConfig& run) {
+  std::ofstream output(run.output_file);
+  if (!output) {
+    throw std::runtime_error("Could not open simulation CSV: " + run.output_file);
+  }
+  StateVector state(config.initial_state);
+  double time = config.start_time;
+  EulerIntegration euler;
+  RK4Integration rk4;
+  const bool use_euler = run.method == IntegrationMethod::kEuler;
+  const bool circuit = std::holds_alternative<RLCCircuitConfig>(config.model);
+  const char* header = state.Size() == 1 ? "time,x" : "time,x,v";
+  output << std::setprecision(std::numeric_limits<double>::max_digits10)
+         << (circuit ? "time,q,i" : header) << '\n';
+
+  const auto write_sample = [&]() {
+    output << time;
+    for (std::size_t j = 0; j < state.Size(); ++j) {
+      output << ',' << state[j];
+    }
+    output << '\n';
+    if (!output) {
+      throw std::runtime_error("Failed to write simulation CSV: " + run.output_file);
+    }
+  };
+
+  write_sample();
+  for (std::size_t i = 1; i <= config.num_steps; ++i) {
+    // Index the grid from the start to avoid cumulative time drift. Both
+    // methods advance over the actual interval between exported samples.
+    const double next_time = i == config.num_steps
+                                 ? config.end_time
+                                 : std::fma(i, config.time_step, config.start_time);
+    if (next_time <= time || next_time > config.end_time) {
+      throw std::runtime_error("Cannot represent distinct simulation times.");
+    }
+    const double dt = next_time - time;
+    state = use_euler ? euler.Integrate(system, state, time, dt)
+                      : rk4.Integrate(system, state, time, dt);
+    for (std::size_t j = 0; j < state.Size(); ++j) {
+      if (!std::isfinite(state[j])) {
+        throw std::runtime_error("Nonfinite simulation state at step " +
+                                 std::to_string(i) + " in " + run.output_file);
+      }
+    }
+    time = next_time;
+    write_sample();
+  }
+  output.close();
+  if (!output) {
+    throw std::runtime_error("Failed to write simulation CSV: " + run.output_file);
+  }
+  std::cout << (use_euler ? "Euler" : "RK4") << " exported "
+            << config.num_steps + 1 << " samples to " << run.output_file << '\n';
+}
+
+std::unique_ptr<InputSignal> MakeInputSignal(const InputSignalConfig& config) {
+  if (const auto* constant = std::get_if<ConstantSignalConfig>(&config)) {
+    return std::make_unique<ConstantSignal>(constant->amplitude);
+  }
+  if (const auto* step = std::get_if<StepSignalConfig>(&config)) {
+    return std::make_unique<StepSignal>(step->amplitude, step->start_time);
+  }
+  if (const auto* ramp = std::get_if<RampSignalConfig>(&config)) {
+    return std::make_unique<RampSignal>(ramp->slope, ramp->start_time);
+  }
+  if (const auto* sine = std::get_if<SineSignalConfig>(&config)) {
+    return std::make_unique<SineSignal>(sine->amplitude, sine->angular_frequency);
+  }
+  const auto& pulse = std::get<ImpulseSignalConfig>(config);
+  return std::make_unique<ImpulseSignal>(pulse.amplitude, pulse.start_time,
+                                         pulse.end_time);
+}
+
+void RunPhysicalSimulation(const PhysicalSimulationConfig& config) {
+  std::cout << "Simulation: " << config.name << '\n';
+  const auto run = [&config](const DynamicalSystem& system) {
+    for (const auto& method : config.integration_methods) {
+      ExportSimulation(system, config, method);
+    }
+  };
+  if (const auto* decay = std::get_if<FirstOrderDecayConfig>(&config.model)) {
+    run(FirstOrderDecay(decay->decay_rate));
+  } else if (const auto* oscillator =
+                 std::get_if<HarmonicOscillatorConfig>(&config.model)) {
+    run(HarmonicOscillator(oscillator->angular_frequency));
+  } else if (const auto* damped =
+                 std::get_if<DampedOscillatorConfig>(&config.model)) {
+    run(DampedOscillator(damped->damping_coefficient, damped->stiffness));
+  } else if (const auto* forced =
+                 std::get_if<ForcedOscillatorConfig>(&config.model)) {
+    // Both driven models borrow their signal throughout all method runs.
+    const auto signal = MakeInputSignal(forced->input_signal);
+    run(ForcedOscillator(forced->damping_coefficient, forced->stiffness, *signal));
+  } else {
+    const auto& circuit = std::get<RLCCircuitConfig>(config.model);
+    const auto signal = MakeInputSignal(circuit.input_signal);
+    run(RLCCircuit(circuit.resistance, circuit.inductance, circuit.capacitance,
+                   *signal));
+  }
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -1630,32 +1765,11 @@ int main(int argc, char* argv[]) {
         const SimulationConfig config =
             ConfigLoader::LoadSimulationConfig(argv[1]);
 
-        const TransferFunction system(config.system.numerator,
-                                      config.system.denominator);
-        const bool analyze_feedback =
-            config.feedback_system && config.feedback_system->enabled;
-        if (analyze_feedback) {
-            std::cout << "Open-loop forward path G(s)\n";
+        if (config.HasSystem()) {
+            RunTransferFunctionAnalyses(config);
         }
-        AnalyzeTransferFunction(system, config.system);
-
-        if (config.frequency_response && config.frequency_response->enabled) {
-            ExportFrequencyResponseData(system, *config.frequency_response);
-        }
-        if (config.nyquist && config.nyquist->enabled) {
-            ExportNyquistData(system, *config.nyquist);
-        }
-        if (config.nyquist_design && config.nyquist_design->enabled) {
-            ExportNyquistDesign(system, *config.nyquist_design);
-        }
-        if (analyze_feedback) {
-            try {
-                AnalyzeFeedbackSystem(system, *config.feedback_system);
-            } catch (const std::invalid_argument& error) {
-                throw std::runtime_error(
-                    std::string("Feedback system analysis could not construct "
-                                "a transfer function: ") + error.what());
-            }
+        if (config.simulation) {
+            RunPhysicalSimulation(*config.simulation);
         }
         if (config.sensitivity && config.sensitivity->enabled) {
             AnalyzeParameterSensitivity(*config.sensitivity);

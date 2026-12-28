@@ -775,7 +775,7 @@ void LoadPerformanceCsv(const PerformanceCsvSource& source,
   }
 }
 
-bool IsSamePerformancePath(const std::string& first, const std::string& second) {
+bool IsSamePath(const std::string& first, const std::string& second) {
   namespace fs = std::filesystem;
   std::error_code error;
   return fs::equivalent(first, second, error) ||
@@ -821,8 +821,7 @@ PerformanceConfig ConfigLoader::ParsePerformanceConfig(
           ReadNonemptyString(data, "metrics_output_file");
     }
     if (config.response_output_file && config.metrics_output_file &&
-        IsSamePerformancePath(*config.response_output_file,
-                              *config.metrics_output_file)) {
+        IsSamePath(*config.response_output_file, *config.metrics_output_file)) {
       throw std::invalid_argument("Performance output paths must be different.");
     }
     if (has_csv) {
@@ -833,7 +832,7 @@ PerformanceConfig ConfigLoader::ParsePerformanceConfig(
       for (const auto* output : {&config.response_output_file,
                                   &config.metrics_output_file}) {
         if (*output &&
-            IsSamePerformancePath(**output, config.csv_source->input_file)) {
+            IsSamePath(**output, config.csv_source->input_file)) {
           throw std::invalid_argument("A performance output would overwrite input_file.");
         }
       }
@@ -867,6 +866,216 @@ PerformanceConfig ConfigLoader::ParsePerformanceConfig(
   return config;
 }
 
+namespace {
+
+std::size_t CountSimulationSteps(double start, double end, double step) {
+  const double duration = end - start;
+  if (duration <= 0 || !std::isfinite(duration)) {
+    throw std::invalid_argument(
+        "Require a finite interval with end_time > start_time.");
+  }
+  if (step >= duration) {
+    return 1;
+  }
+  const double count = duration / step;
+  if (!std::isfinite(count)) {
+    throw std::invalid_argument("Simulation step count is not representable.");
+  }
+
+  // A step smaller than the local spacing can produce repeated timestamps
+  // even when adding a single step to start_time appears to advance time.
+  const double resolution = std::max(std::nextafter(start, end) - start,
+                                     end - std::nextafter(end, start));
+  if (step < resolution) {
+    throw std::invalid_argument("time_step is below the time grid resolution.");
+  }
+
+  // Bound both runtime and CSV size before converting to an integer.
+  constexpr std::size_t kMaxSteps = 10000000;
+  // Avoid a spurious extra row for a division such as 0.07 / 0.01.
+  const double tolerance = 4 * std::numeric_limits<double>::epsilon() * count;
+  const double steps = std::ceil(count - tolerance);
+  if (steps > kMaxSteps) {
+    throw std::invalid_argument("Simulation exceeds the limit of " +
+                                std::to_string(kMaxSteps) + " steps.");
+  }
+  auto num_steps = static_cast<std::size_t>(steps);
+  // At large time offsets the last regular sample may round to end_time.
+  if (num_steps > 1 && std::fma(num_steps - 1, step, start) >= end) {
+    --num_steps;
+  }
+  return num_steps;
+}
+
+InputSignalConfig ParseInputSignal(const nlohmann::json& data) {
+  if (!data.is_object()) {
+    throw std::invalid_argument("simulation.input_signal must be an object.");
+  }
+  const auto type = ReadNonemptyString(data, "type");
+  if (type == "constant") {
+    return ConstantSignalConfig{ReadFiniteNumber(data, "amplitude")};
+  }
+  if (type == "step") {
+    return StepSignalConfig{ReadFiniteNumber(data, "amplitude"),
+                            ReadFiniteNumber(data, "start_time")};
+  }
+  if (type == "ramp") {
+    return RampSignalConfig{ReadFiniteNumber(data, "slope"),
+                            ReadFiniteNumber(data, "start_time")};
+  }
+  if (type == "sine") {
+    return SineSignalConfig{ReadFiniteNumber(data, "amplitude"),
+                            ReadPositiveNumber(data, "angular_frequency")};
+  }
+  if (type == "impulse") {
+    const double start = ReadFiniteNumber(data, "start_time");
+    const double end = ReadFiniteNumber(data, "end_time");
+    if (end <= start || !std::isfinite(end - start)) {
+      throw std::invalid_argument("Impulse requires a positive finite pulse width.");
+    }
+    return ImpulseSignalConfig{ReadFiniteNumber(data, "amplitude"), start, end};
+  }
+  throw std::invalid_argument("Unsupported input_signal type: " + type);
+}
+
+PhysicalSimulationConfig ParsePhysicalSimulation(const nlohmann::json& data) {
+  if (!data.is_object()) {
+    throw std::invalid_argument("simulation must be an object.");
+  }
+  PhysicalSimulationConfig config;
+  config.name = ReadNonemptyString(data, "name");
+  const auto type = ReadNonemptyString(data, "model_type");
+  const auto& parameters = data.at("parameters");
+  if (!parameters.is_object()) {
+    throw std::invalid_argument("simulation.parameters must be an object.");
+  }
+  if (data.contains("input_signal") && type != "forced_oscillator" &&
+      type != "rlc_circuit") {
+    throw std::invalid_argument("input_signal is unsupported for " + type);
+  }
+  if (type == "first_order_decay") {
+    config.model = FirstOrderDecayConfig{
+        ReadPositiveNumber(parameters, "decay_rate")};
+  } else if (type == "harmonic_oscillator") {
+    const double frequency = ReadPositiveNumber(parameters, "angular_frequency");
+    const double squared_frequency = frequency * frequency;
+    if (!std::isfinite(squared_frequency) || squared_frequency == 0.0) {
+      throw std::invalid_argument(
+          "Squared angular_frequency must be finite and positive.");
+    }
+    config.model = HarmonicOscillatorConfig{frequency};
+  } else if (type == "damped_oscillator" || type == "forced_oscillator") {
+    const double damping = ReadFiniteNumber(parameters, "damping_coefficient");
+    if (damping < 0.0) {
+      throw std::invalid_argument("damping_coefficient must be nonnegative.");
+    }
+    const double stiffness = ReadPositiveNumber(parameters, "stiffness");
+    if (type == "forced_oscillator") {
+      config.model = ForcedOscillatorConfig{
+          damping, stiffness, ParseInputSignal(data.at("input_signal"))};
+    } else {
+      config.model = DampedOscillatorConfig{damping, stiffness};
+    }
+  } else if (type == "rlc_circuit") {
+    const double resistance = ReadFiniteNumber(parameters, "resistance");
+    const double inductance = ReadPositiveNumber(parameters, "inductance");
+    const double capacitance = ReadPositiveNumber(parameters, "capacitance");
+    if (resistance < 0.0) {
+      throw std::invalid_argument("resistance must be nonnegative.");
+    }
+    // Check the coefficients as evaluated by RLCCircuit::Derivative.
+    const double product = inductance * capacitance;
+    if (!std::isfinite(product) || product == 0.0 ||
+        !std::isfinite(1.0 / product) ||
+        !std::isfinite(resistance / inductance)) {
+      throw std::invalid_argument("Unrepresentable RLC circuit coefficients.");
+    }
+    config.model = RLCCircuitConfig{resistance, inductance, capacitance,
+                                    ParseInputSignal(data.at("input_signal"))};
+  } else {
+    throw std::invalid_argument("Unsupported simulation model_type: " + type);
+  }
+
+  config.initial_state = ReadNumericArray(data, "initial_state", "components");
+  const std::size_t dimension = type == "first_order_decay" ? 1 : 2;
+  if (config.initial_state.size() != dimension ||
+      !AllFinite(config.initial_state)) {
+    throw std::invalid_argument(type + " requires an initial_state with " +
+                                std::to_string(dimension) + " finite value(s).");
+  }
+  config.start_time = ReadFiniteNumber(data, "start_time");
+  config.end_time = ReadFiniteNumber(data, "end_time");
+  config.time_step = ReadPositiveNumber(data, "time_step");
+  config.num_steps = CountSimulationSteps(config.start_time, config.end_time,
+                                          config.time_step);
+
+  const auto& methods = data.at("integration_methods");
+  if (!methods.is_array() || methods.empty()) {
+    throw std::invalid_argument("integration_methods must be a nonempty array.");
+  }
+  for (const auto& entry : methods) {
+    const auto name = ReadNonemptyString(entry, "method");
+    IntegrationMethod method;
+    if (name == "euler") {
+      method = IntegrationMethod::kEuler;
+    } else if (name == "rk4") {
+      method = IntegrationMethod::kRk4;
+    } else {
+      throw std::invalid_argument("Unsupported integration method: " + name);
+    }
+    for (const auto& previous : config.integration_methods) {
+      if (previous.method == method) {
+        throw std::invalid_argument("Duplicate integration method: " + name);
+      }
+    }
+    const auto path = ReadNonemptyString(entry, "output_file");
+    if (path.find('\0') != std::string::npos) {
+      throw std::invalid_argument("output_file cannot contain a null character.");
+    }
+    config.integration_methods.push_back({method, path});
+  }
+  return config;
+}
+
+// Check all destinations before opening any simulation CSV for writing.
+void ValidateSimulationPaths(const SimulationConfig& config,
+                             const std::string& filename) {
+  std::vector<std::string> reserved = {filename};
+  if (config.frequency_response && config.frequency_response->enabled) {
+    reserved.push_back(config.frequency_response->output_file);
+  }
+  if (config.nyquist && config.nyquist->enabled) {
+    reserved.push_back(config.nyquist->output_file);
+    reserved.push_back(config.nyquist->metrics_file);
+  }
+  if (config.nyquist_design && config.nyquist_design->enabled) {
+    reserved.push_back(config.nyquist_design->output_file);
+  }
+  if (config.performance && config.performance->enabled) {
+    const auto& performance = *config.performance;
+    if (performance.csv_source) {
+      reserved.push_back(performance.csv_source->input_file);
+    }
+    if (performance.response_output_file) {
+      reserved.push_back(*performance.response_output_file);
+    }
+    if (performance.metrics_output_file) {
+      reserved.push_back(*performance.metrics_output_file);
+    }
+  }
+  for (const auto& run : config.simulation->integration_methods) {
+    for (const auto& path : reserved) {
+      if (IsSamePath(run.output_file, path)) {
+        throw std::invalid_argument("Conflicting simulation output_file: " +
+                                    run.output_file);
+      }
+    }
+    reserved.push_back(run.output_file);
+  }
+}
+
+}  // namespace
+
 SimulationConfig ConfigLoader::LoadSimulationConfig(
     const std::string& filename) {
 
@@ -874,9 +1083,17 @@ SimulationConfig ConfigLoader::LoadSimulationConfig(
 
     SimulationConfig config;
 
-    config.system = ParseTransferFunctionConfig(json_data.at("system"));
+    if (json_data.contains("system")) {
+        config.system = ParseTransferFunctionConfig(json_data.at("system"));
+    }
+    if (json_data.contains("simulation")) {
+        config.simulation = ParsePhysicalSimulation(json_data.at("simulation"));
+    }
+    if (!config.HasSystem() && !config.simulation) {
+        throw std::invalid_argument("A system or simulation block is required.");
+    }
 
-    // A system-only file is valid. Parse each analysis independently.
+    // Only analyses that use the top-level transfer function require it.
     if (json_data.contains("analysis")) {
         const auto& analysis = json_data.at("analysis");
 
@@ -885,6 +1102,15 @@ SimulationConfig ConfigLoader::LoadSimulationConfig(
                 "Analysis configuration must be an object.");
         }
 
+        if (!config.HasSystem()) {
+            for (const auto* key : {"frequency_response", "nyquist",
+                                    "nyquist_design", "feedback_system"}) {
+                if (analysis.contains(key) && analysis.at(key).value("enabled", true)) {
+                    throw std::invalid_argument(std::string(key) +
+                                                " requires a system block.");
+                }
+            }
+        }
         if (analysis.contains("frequency_response")) {
             config.frequency_response =
                 ParseFrequencyResponseConfig(analysis);
@@ -906,5 +1132,8 @@ SimulationConfig ConfigLoader::LoadSimulationConfig(
         }
     }
 
+    if (config.simulation) {
+        ValidateSimulationPaths(config, filename);
+    }
     return config;
 }
