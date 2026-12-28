@@ -16,9 +16,8 @@ See the [root README](../README.md) for mathematical background and the
   scalar decay. Frequency columns denote angular frequency in rad/s. The general
   frequency-response file stores phase in radians; Nyquist metrics store phase
   margin in degrees and gain margin as a linear ratio.
-- **PNG:** Saved Matplotlib figures for inspection and sharing. Most time-domain
-  figures compare Euler and RK4 results from two CSV files. A PNG is a rendered
-  view, not a replacement for its underlying numerical data.
+- **PNG** figures show the exported data. Physical simulation figures can
+  display one integration method or compare Euler and RK4 on the same axes.
 
 The table lists representative dataset filenames and checked-in figures. Names
 containing `{euler,rk4}` denote two datasets. Plotting scripts are located in
@@ -26,7 +25,9 @@ containing `{euler,rk4}` denote two datasets. Plotting scripts are located in
 
 | Application | Datasets and contents | Checked-in figures | Generating / plotting components |
 | --- | --- | --- | --- |
-| Scalar decay | `decay_{euler,rk4}.csv`: time and scalar state | No dedicated decay figure found (To be finished) | `SimulateFirstOrderDecayEuler/RK4()`; no dedicated decay plotting script found (to be finished) |
+| Scalar decay | `decay_{euler,rk4}.csv` with time and scalar state | Generate `first_order_decay_time.png` locally | `ExportSimulation()` and `plot_physical_simulation.py` |
+| Configured sinusoidal forcing | `forced_oscillator_{euler,rk4}.csv` | [Time history](forced_oscillator_sine_time.png), [phase portrait](forced_oscillator_sine_phase.png) | `ExportSimulation()` and `plot_physical_simulation.py` |
+| Time-domain performance | `performance_response.csv`, `performance_metrics.csv` | [Inline example](performance_analysis.png) | `AnalyzeTimeDomainPerformance()` and `plot_performance_analysis.py` |
 | Harmonic oscillator | `harmonic_oscillator_{euler,rk4}.csv`: position and velocity samples | `position_vs_time.png`, `phase_portrait.png` | `SimulateHarmonicOscillatorEuler/RK4()`; `plot_harmonic_oscillator.py` |
 | Damped oscillator | `damped_oscillator_{euler,rk4}.csv` | `damped_position_vs_time.png`, `damped_phase_portrait.png` | `SimulateDampedOscillatorEuler/RK4()`; `plot_damped_oscillator.py` |
 | Sinusoidally forced oscillator | `forced_oscillator_{euler,rk4}.csv` | `forced_position_vs_time.png`, `forced_phase_portrait.png` | `SimulateForcedOscillatorEuler/RK4()`; `plot_forced_oscillator.py` |
@@ -52,25 +53,76 @@ The one-based network index identifies each response even when networks share a
 name. The original plant response is repeated for each network on the configured
 linear or logarithmic sweep. Frequency is in rad/s, and gain is a linear factor.
 
+## Physical simulation outputs
+
+Each entry in `simulation.integration_methods` writes one CSV to its
+`output_file`. The header fixes the order of the state components. Rows
+include the initial state and the exact configured end time. The last
+interval may be shorter than `time_step`. C++ writes doubles with enough
+digits for round-trip conversion.
+
+| Header | Meaning |
+| --- | --- |
+| `time,x` | Time and scalar value for first-order decay |
+| `time,x,v` | Time, position and velocity for all three oscillators |
+| `time,q,i` | Time, capacitor charge and series current for the RLC circuit |
+
+For a combined run, `analysis.performance` selects one method and state in
+memory. The optional exports are separate from the full state histories.
+The [forced oscillator example](../configs/examples/forced_oscillator_step_performance.json)
+uses the following files under `output/`.
+
+| Filename | Contents |
+| --- | --- |
+| `forced_oscillator_step_euler.csv`, `forced_oscillator_step_rk4.csv` | Full state histories for the two integrators |
+| `forced_oscillator_step_response.csv` | `time,response` with the selected RK4 position in its original units |
+| `forced_oscillator_step_metrics.csv` | One row containing the final-sample estimate, overshoot, percentage overshoot, delay, rise and settling times, tolerance percentage, thresholds, event coordinates and band limits |
+
+The [RLC example](../configs/examples/rlc_circuit_step_performance.json)
+uses the prefix `rlc_circuit_step` and selects Euler charge. Unavailable
+measurements or event coordinates appear as `NaN`. The `steady_state_value`
+column stores the last sample, even for a response that is still changing.
+
 ## Data generation
 
 From the repository root, pass a JSON filepath to `./cpp/simulation`. The
-engine runs the configured and enabled frequency response, Nyquist stability,
-and Nyquist design analyses, writing each CSV to its configured path. Relative
+engine runs the configured physical simulation and enabled analyses, including
+performance, frequency response, Nyquist stability and Nyquist design.
+It writes each CSV to its configured path. Relative
 paths resolve from the working directory. Create the destination directories
 before running the engine. The basic transfer function example prints a console
 summary. See the [configuration examples](../configs/examples/) for the
 available analyses.
 
-The time-domain and pole-zero datasets in the table come from standalone C++
-driver routines. To regenerate those CSVs, invoke the relevant routine in a
-local driver. Check the path used by each routine before running it. Time-domain
-comparison plots require both Euler and RK4 datasets.
+The physical simulation examples reproduce the CSV layouts used by the
+original standalone routines in the table. The model-specific comparison
+scripts require both methods. For pole-zero CSVs, invoke the standalone
+`ExportPoleZeroData()` routine in a local driver and check its output paths.
 
 ## Visualization and regeneration
 
-From the repository root, build the engine and regenerate the lead-lag example
-CSV and figure.
+From the repository root, regenerate both state histories and the selected
+performance record for the RLC example. The first plotter reads the full
+histories. The second reads only the selected response and its metrics.
+
+```sh
+make -C cpp
+mkdir -p output
+./cpp/simulation configs/examples/rlc_circuit_step_performance.json
+python3 python/plotting/plot_physical_simulation.py \
+  --config configs/examples/rlc_circuit_step_performance.json --no-show
+python3 python/plotting/plot_performance_analysis.py \
+  --response-csv output/rlc_circuit_step_response.csv \
+  --metrics-csv output/rlc_circuit_step_metrics.csv \
+  --output output/rlc_circuit_step_performance.png --no-show
+```
+
+This produces `rlc_circuit_step_performance_time.png`,
+`rlc_circuit_step_performance_phase.png` and `rlc_circuit_step_performance.png`.
+See the [physical plotting options](../python/README.md#plot-physical-simulations)
+to choose different destinations.
+
+To regenerate the lead-lag example CSV and figure, run
 
 ```sh
 make -C cpp
@@ -100,8 +152,8 @@ output/*.csv
 ```
 
 CSV datasets directly inside this directory are ignored and are not currently
-tracked. PNG files are eligible for tracking, and the existing figures are
-tracked. The PNG exception does not automatically stage or commit newly generated
+tracked. PNG files are eligible for tracking. The PNG exception does not
+automatically stage or commit newly generated
 images. Users of a fresh clone must generate the ignored CSVs before rerunning
 plots that depend on them.
 
