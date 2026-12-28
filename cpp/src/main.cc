@@ -1567,7 +1567,13 @@ void ExportPerformanceMetrics(const PerformanceAnalysis& analysis,
 void AnalyzeTimeDomainPerformance(const PerformanceConfig& config) {
   const PerformanceAnalysis analysis(config.time_values, config.response_values);
   std::cout << "\nTime-domain performance\n";
-  if (config.csv_source) {
+  if (config.simulation_source) {
+    const auto& source = *config.simulation_source;
+    const bool euler = source.method == IntegrationMethod::kEuler;
+    std::cout << "Input source: current simulation (" << (euler ? "Euler" : "RK4")
+              << ", response column " << std::quoted(source.response_column)
+              << ")\n";
+  } else if (config.csv_source) {
     const auto& source = *config.csv_source;
     std::cout << "Input source: CSV " << std::quoted(source.input_file)
               << " (time column " << std::quoted(source.time_column)
@@ -1576,10 +1582,11 @@ void AnalyzeTimeDomainPerformance(const PerformanceConfig& config) {
   } else {
     std::cout << "Input source: inline JSON samples\n";
   }
-  std::cout << "The final response sample estimates steady state. A short or "
-               "drifting record can give misleading results. Reported times "
+  std::cout << "The final response sample estimates steady state. It does not "
+               "establish convergence. Periodic, divergent, short or sparsely "
+               "sampled responses can give misleading results. Reported times "
                "describe only the sampled record.\n"
-            << "Steady-state value (final sample): "
+            << "Steady-state estimate (final sample): "
             << analysis.GetSteadyStateValue() << '\n'
             << "Settling tolerance: " << config.settling_tolerance_percent
             << "%\n";
@@ -1651,7 +1658,8 @@ void RunTransferFunctionAnalyses(const SimulationConfig& config) {
 
 void ExportSimulation(const DynamicalSystem& system,
                       const PhysicalSimulationConfig& config,
-                      const IntegrationConfig& run) {
+                      const IntegrationConfig& run,
+                      PerformanceConfig* capture) {
   std::ofstream output(run.output_file);
   if (!output) {
     throw std::runtime_error("Could not open simulation CSV: " + run.output_file);
@@ -1661,10 +1669,17 @@ void ExportSimulation(const DynamicalSystem& system,
   EulerIntegration euler;
   RK4Integration rk4;
   const bool use_euler = run.method == IntegrationMethod::kEuler;
-  const bool circuit = std::holds_alternative<RLCCircuitConfig>(config.model);
-  const char* header = state.Size() == 1 ? "time,x" : "time,x,v";
   output << std::setprecision(std::numeric_limits<double>::max_digits10)
-         << (circuit ? "time,q,i" : header) << '\n';
+         << "time";
+  for (const auto& column : config.StateColumns()) {
+    output << ',' << column;
+  }
+  output << '\n';
+
+  if (capture) {
+    capture->time_values.reserve(config.num_steps + 1);
+    capture->response_values.reserve(config.num_steps + 1);
+  }
 
   const auto write_sample = [&]() {
     output << time;
@@ -1674,6 +1689,12 @@ void ExportSimulation(const DynamicalSystem& system,
     output << '\n';
     if (!output) {
       throw std::runtime_error("Failed to write simulation CSV: " + run.output_file);
+    }
+    // Keep the exact samples emitted by this run, including both endpoints.
+    if (capture) {
+      capture->time_values.push_back(time);
+      const auto index = capture->simulation_source->state_index;
+      capture->response_values.push_back(state[index]);
     }
   };
 
@@ -1725,11 +1746,17 @@ std::unique_ptr<InputSignal> MakeInputSignal(const InputSignalConfig& config) {
                                          pulse.end_time);
 }
 
-void RunPhysicalSimulation(const PhysicalSimulationConfig& config) {
+void RunPhysicalSimulation(const PhysicalSimulationConfig& config,
+                           std::optional<PerformanceConfig>& performance) {
   std::cout << "Simulation: " << config.name << '\n';
-  const auto run = [&config](const DynamicalSystem& system) {
-    for (const auto& method : config.integration_methods) {
-      ExportSimulation(system, config, method);
+  const auto run = [&config, &performance](const DynamicalSystem& system) {
+    for (const auto& integration : config.integration_methods) {
+      PerformanceConfig* capture = nullptr;
+      if (performance && performance->enabled && performance->simulation_source &&
+          performance->simulation_source->method == integration.method) {
+        capture = &*performance;
+      }
+      ExportSimulation(system, config, integration, capture);
     }
   };
   if (const auto* decay = std::get_if<FirstOrderDecayConfig>(&config.model)) {
@@ -1762,14 +1789,14 @@ int main(int argc, char* argv[]) {
     }
 
     try {
-        const SimulationConfig config =
+        SimulationConfig config =
             ConfigLoader::LoadSimulationConfig(argv[1]);
 
         if (config.HasSystem()) {
             RunTransferFunctionAnalyses(config);
         }
         if (config.simulation) {
-            RunPhysicalSimulation(*config.simulation);
+            RunPhysicalSimulation(*config.simulation, config.performance);
         }
         if (config.sensitivity && config.sensitivity->enabled) {
             AnalyzeParameterSensitivity(*config.sensitivity);

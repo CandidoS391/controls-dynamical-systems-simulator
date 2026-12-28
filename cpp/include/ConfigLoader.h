@@ -127,7 +127,16 @@ struct PerformanceCsvSource {
   std::string response_column;
 };
 
-// Both source formats are loaded into the same pair of sample vectors.
+enum class IntegrationMethod { kEuler, kRk4 };
+
+struct PerformanceSimulationSource {
+  IntegrationMethod method;
+  std::string response_column;
+  std::size_t state_index;  // Resolved against the model before integration.
+};
+
+// Inline and CSV samples are loaded during parsing. A simulation fills the
+// same vectors during the selected integration run.
 struct PerformanceConfig {
   bool enabled = true;
   std::vector<double> time_values;
@@ -136,6 +145,7 @@ struct PerformanceConfig {
   std::optional<PerformanceCsvSource> csv_source;
   std::optional<std::string> response_output_file;
   std::optional<std::string> metrics_output_file;
+  std::optional<PerformanceSimulationSource> simulation_source;
 };
 
 struct FirstOrderDecayConfig {
@@ -195,8 +205,6 @@ struct RLCCircuitConfig {
   InputSignalConfig input_signal;
 };
 
-enum class IntegrationMethod { kEuler, kRk4 };
-
 struct IntegrationConfig {
   IntegrationMethod method;
   std::string output_file;
@@ -213,6 +221,9 @@ struct PhysicalSimulationConfig {
   double time_step;
   std::size_t num_steps;  // Includes a shortened final step when needed.
   std::vector<IntegrationConfig> integration_methods;
+
+  // CSV column names in StateVector order, excluding time.
+  std::vector<std::string> StateColumns() const;
 };
 
 // Each optional analysis can be omitted or explicitly disabled.
@@ -257,9 +268,10 @@ class ConfigLoader {
     // Validate the independent model at the specified nominal parameter.
     static SensitivityConfig ParseSensitivityConfig(
         const nlohmann::json& analysis);
-    // Read and validate an inline or CSV time-domain response.
+    // Load existing samples or validate a response from this simulation.
     static PerformanceConfig ParsePerformanceConfig(
-        const nlohmann::json& analysis);
+        const nlohmann::json& analysis,
+        const std::optional<PhysicalSimulationConfig>& simulation);
   public:
     // Extract the name, numerator, and denominator from the JSON system object.
     static TransferFunctionConfig LoadTransferFunctionConfig(const std::string& filename);

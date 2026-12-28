@@ -3,8 +3,8 @@
 The C++ directory implements the numerical and engineering models of the
 Computational Systems and EM Toolkit. It provides time-domain simulation,
 transfer-function algebra, feedback analysis, and Nyquist analysis and design.
-The command-line driver runs configured transfer-function analyses and exports
-numerical results as CSV for Python visualization.
+The command-line driver runs physical simulations, transfer-function analyses,
+or both from a JSON file and exports numerical results as CSV for Python.
 See the [root README](../README.md) for the broader mathematical background.
 
 ## Directory structure
@@ -39,7 +39,7 @@ it does not currently produce a separate library or automated test target.
 | `RLCCircuit` | Models a driven series resistor–inductor–capacitor circuit using charge and current. |
 | `InputSignal` | Abstract time-dependent scalar input interface. |
 | `ConstantSignal`, `StepSignal`, `RampSignal`, `SineSignal` | Supply constant, delayed-step, delayed-ramp, and sinusoidal inputs. |
-| `ImpulseSignal` | Supplies a finite rectangular pulse over a specified time interval, rather than an ideal Dirac impulse. |
+| `ImpulseSignal` | Supplies a finite rectangular pulse including both endpoints of the specified time interval. |
 
 The physical models implement these equations:
 
@@ -51,10 +51,10 @@ The physical models implement these equations:
 | Forced oscillator | $\ddot{x}+c\dot{x}+kx=u(t)$ | $[x,v]$ |
 | Series RLC circuit | $L\ddot{q}+R\dot{q}+q/C=V(t)$ | $[q,i]$ |
 
-The mechanical oscillator coefficients use a unit-mass or mass-normalized
-formulation. In the circuit model, $i=\dot{q}$, and the input represents voltage.
-The circuit is the implemented electrical simulation; this directory does not
-currently contain a general electromagnetic field solver.
+The mechanical oscillators use $v=\dot{x}$ and mass-normalized coefficients.
+The applied force per unit mass is $u(t)$. In the circuit model, $i=\dot{q}$
+and the input represents voltage. The circuit is the implemented electrical
+simulation. This directory does not contain a general electromagnetic field solver.
 
 ### Numerical integration and response measurements
 
@@ -65,16 +65,59 @@ $$
 \mathbf{y}_{n+1}=\mathbf{y}_n+\Delta t\,f(\mathbf{y}_n,t_n).
 $$
 
-`RK4Integration` implements classical fourth-order Runge–Kutta, combining four
-derivative evaluations with weights $1,2,2,1$. Both classes return a new state for
-one fixed step; the caller owns the time loop, step size, and initial conditions.
-There is no adaptive step-size controller or shared abstract integrator class.
+`RK4Integration` implements classical fourth-order Runge–Kutta. It evaluates
+the derivative at the start, twice at the midpoint with different trial
+states, and at the end of the step. The update uses weights $(1,2,2,1)/6$.
+Both classes return a new state for one step. The driver starts each method
+from the configured initial state, computes timestamps from the step index
+and shortens the last step to reach `end_time`. There is no adaptive step-size
+controller or shared abstract integrator class.
 
 `PerformanceAnalysis` consumes time and response samples to estimate overshoot,
 percent overshoot, delay time, 10–90% rise time, and settling time within a
 specified percentage band. It treats the final response sample as the steady-state
 value, so the supplied trajectory must be long enough for that approximation to
 be meaningful.
+
+### Numerical convergence
+
+For a smooth solution over a fixed interval, halving a sufficiently small
+step $h$ should reduce the global error by about 2 for Euler and 16 for RK4,
+until roundoff becomes significant. To reproduce the check below, use copies
+of the listed [examples](../configs/examples/) with distinct output paths.
+Keep their initial conditions and parameters, set `end_time` to 2, and run
+both methods for `time_step` values 0.1, 0.05, 0.025 and 0.0125.
+
+Compare the first state in the last CSV row with its analytical value at
+$t=2$. For absolute error $E(h)$, the observed order is
+$p=\log_2(E(h)/E(h/2))$. The table shows the final refinement from 0.025
+to 0.0125, rounded to two decimal places.
+
+| Example | Reference at time $t$ | Euler $p$ | RK4 $p$ |
+| --- | --- | ---: | ---: |
+| `first_order_decay.json` | $x=10e^{-t/2}$ | 1.00 | 4.01 |
+| `harmonic_oscillator.json` | $x=\cos t$ | 0.98 | 4.01 |
+| `damped_oscillator.json` | $x=F_{0.25}(t)$ | 1.00 | 4.07 |
+| `forced_oscillator_step.json` | $x=1-F_{0.15}(t)$ | 0.99 | 4.03 |
+| `rlc_circuit_step.json` | $q=1-F_{0.15}(t)$ | 0.99 | 4.03 |
+
+For these examples with unit natural frequency, $a$ is half the coefficient
+of the first derivative after normalization. The free response from rest
+at unit displacement is
+
+$$
+F_a(t)=e^{-at}\left[\cos(\omega_d t)+
+\frac{a}{\omega_d}\sin(\omega_d t)\right],\qquad
+\omega_d=\sqrt{1-a^2}.
+$$
+
+The two step examples use matching normalized coefficients and a unit
+input active from the first sample. A switch **inside** the integration
+interval can reduce the observed order. Neither method locates switching
+events. A pulse between derivative evaluations can be missed completely.
+Resolve short inputs with several steps and repeat the refinement check.
+For an undamped oscillator, explicit Euler produces artificial amplitude
+growth even with a small step. Compare results over the same time interval.
 
 ### Transfer functions and feedback systems
 
@@ -155,8 +198,10 @@ concrete `DynamicalSystem`, and an integrator. Each integration step calls the
 model's virtual `Derivative()` method and returns the next state. Forced models
 evaluate `InputSignal::Value(time)` during derivative calculations. They hold
 non-owning references to signals, which must outlive the models. The driver
-advances time and writes samples; `PerformanceAnalysis` can consume sampled
-response vectors separately.
+keeps the signal alive across both runs. As `ExportSimulation()` writes each
+row, it can retain the time and one selected state for `PerformanceAnalysis`.
+The driver analyzes those vectors after all configured methods succeed,
+without reopening the simulation CSV.
 
 The control-analysis path centers on `TransferFunction`: feedback systems and
 signal-flow graphs compose transfer functions, sensitivity analysis produces
@@ -164,12 +209,12 @@ them, and frequency/Nyquist classes evaluate them. `RouthTable` instead takes
 polynomial coefficients directly. There is no automatic conversion between the
 physical `DynamicalSystem` models and transfer functions.
 
-`ConfigLoader` uses `nlohmann/json` to parse and validate the transfer-function
-coefficients and optional analysis blocks. It returns a `SimulationConfig`
-with a `TransferFunctionConfig` and optional `FrequencyResponseConfig`,
+`ConfigLoader` uses `nlohmann/json` to validate the top-level `simulation`
+and `system` blocks. Its `SimulationConfig` can carry a `PhysicalSimulationConfig`,
+a `TransferFunctionConfig`, or both. Optional analyses include `FrequencyResponseConfig`,
 `NyquistConfig`, `NyquistDesignConfig`, `FeedbackSystemConfig`, and
-`SensitivityConfig` settings, plus `PerformanceConfig` for sampled response
-samples. The driver constructs the plant from the
+`SensitivityConfig` settings, plus `PerformanceConfig` for sampled responses.
+When `system` is present, the driver constructs the plant from the
 validated `system` coefficients. It builds independent parameter models
 for general sensitivity or path models for the optional
 `FeedbackParameterSensitivityConfig`. The numerical classes work with C++
@@ -183,7 +228,7 @@ The build requires Make, a C++17 compiler (default `g++`), and the
 to locate the headers.
 
 From the repository root, build the executable and pass it exactly one JSON
-transfer function configuration file.
+configuration file.
 
 ```sh
 make -C cpp
@@ -199,8 +244,8 @@ their CSV paths start with `output/`.
 make -C cpp run CONFIG=../configs/examples/basic_transfer_function.json
 ```
 
-The executable prints the system name, poles, zeros, stability, system type,
-and DC gain. It exits with code `0` on success, `1` if loading or analysis
+For a transfer function, the executable prints the system name, poles, zeros,
+stability, system type and DC gain. It exits with code `0` on success, `1` if loading or analysis
 fails, or `2` if the argument list is invalid. The basic example prints only the
 system summary. A configuration can enable frequency response, Nyquist stability,
 Nyquist design, feedback analysis, independent parameter sensitivity, and
@@ -209,6 +254,23 @@ time-domain performance in the same run.
 Use `make -C cpp CXX=clang++` to select Clang. After editing headers, run
 `make -C cpp clean` followed by `make -C cpp` because the Makefile does not
 track header dependencies.
+
+### Run a physical simulation
+
+From the repository root, run a standalone model or select an example that
+also measures one state in memory.
+
+```sh
+mkdir -p output
+./cpp/simulation configs/examples/harmonic_oscillator.json
+./cpp/simulation configs/examples/forced_oscillator_step_performance.json
+./cpp/simulation configs/examples/rlc_circuit_step_performance.json
+```
+
+The CLI prints the simulation name, method, sample count and CSV destination.
+See the [simulation fields](../configs/README.md#physical-simulations) for
+state order, input signals and time bounds. The [generalized plotter](../python/README.md#plot-physical-simulations)
+reads the same JSON file and the CSVs it specifies.
 
 ### Run feedback system analysis
 
@@ -260,7 +322,7 @@ analyses.
 Use `analysis.sensitivity` with a finite real `k_parameter` and four
 coefficient arrays `a_1` through `a_4` to define
 $T(s,k)=(A_1(s)+kA_2(s))/(A_3(s)+kA_4(s))$. This model is specified
-independently of the required top-level `system`. From the repository
+independently of the top-level `system` or `simulation`. From the repository
 root after building, run
 
 ```sh
@@ -295,19 +357,27 @@ for the complete field layout.
 
 ### Run time-domain performance analysis
 
-Supply `analysis.performance` with either inline `time_values` and
-`response_values` or CSV `input_file`, `time_column`, and `response_column`.
-Both forms require a positive `settling_tolerance_percent`. From the repository
-root, build and run either example.
+Supply a positive `settling_tolerance_percent` and exactly one data source
+in `analysis.performance`.
+
+- Inline samples use `time_values` and `response_values`.
+- An existing CSV uses `input_file`, `time_column` and `response_column`.
+- The current simulation uses `simulation_method` and `response_column`.
+  The combined examples above select RK4 position and Euler charge, respectively.
+
+For the file-based example, the following commands supply the ignored CSV
+from the inline run if the file is absent.
 
 ```sh
 make -C cpp
 ./cpp/simulation configs/examples/time_domain_performance.json
+test -f output/time_domain_response.csv || cp output/performance_response.csv output/time_domain_response.csv
 ./cpp/simulation configs/examples/time_domain_performance_csv.json
 ```
 
 `PerformanceAnalysis` uses the final response sample as its steady-state
-estimate. A short or drifting record can bias every measurement. Delay
+estimate. A short, sparsely sampled, periodic or divergent record can yield
+misleading measurements. The estimate does not establish convergence. Delay
 time uses the first sample at or beyond 50% of the final value, and rise
 time uses the interval between the 10% threshold sample and a later 90%
 threshold sample. The routine uses sample times without interpolation.
@@ -372,8 +442,12 @@ target when supplied. The peak calculation and bisection use a separate linear
 sweep from zero to `max_frequency` with `num_samples`, even when the exported
 sweep is logarithmic or starts above zero.
 
-Time-domain and pole-zero exports remain available through standalone routines
-in `main.cc`. The JSON entry point does not dispatch to those routines.
+Physical simulations export one CSV per configured method with columns
+`time,x`, `time,x,v` or `time,q,i`. The optional performance exports use
+separate files for `time,response` and the measurement record. The earlier
+time-domain and pole-zero routines remain in `main.cc`. The JSON driver
+uses the shared simulation exporter and leaves pole-zero export to the
+standalone routine.
 
 From the repository root, generate a lead-lag CSV and render its figure with
 Python and Matplotlib.

@@ -783,10 +783,44 @@ bool IsSamePath(const std::string& first, const std::string& second) {
              fs::weakly_canonical(fs::absolute(second));
 }
 
+IntegrationMethod ParseIntegrationMethod(const std::string& name) {
+  if (name == "euler") return IntegrationMethod::kEuler;
+  if (name == "rk4") return IntegrationMethod::kRk4;
+  throw std::invalid_argument("Unsupported integration method: " + name);
+}
+
+PerformanceSimulationSource ReadSimulationSource(
+    const nlohmann::json& data, const PhysicalSimulationConfig& simulation) {
+  const auto name = ReadNonemptyString(data, "simulation_method");
+  const auto method = ParseIntegrationMethod(name);
+  const auto& runs = simulation.integration_methods;
+  if (std::none_of(runs.begin(), runs.end(), [method](const auto& run) {
+        return run.method == method;
+      })) {
+    throw std::invalid_argument("simulation_method is not configured: " + name);
+  }
+
+  const auto column = ReadNonemptyString(data, "response_column");
+  const auto columns = simulation.StateColumns();
+  const auto it = std::find(columns.begin(), columns.end(), column);
+  if (it == columns.end()) {
+    throw std::invalid_argument("Invalid response_column for this model: " +
+                                column);
+  }
+  return {method, column, static_cast<std::size_t>(it - columns.begin())};
+}
+
 }  // namespace
 
+std::vector<std::string> PhysicalSimulationConfig::StateColumns() const {
+  if (std::holds_alternative<FirstOrderDecayConfig>(model)) return {"x"};
+  if (std::holds_alternative<RLCCircuitConfig>(model)) return {"q", "i"};
+  return {"x", "v"};
+}
+
 PerformanceConfig ConfigLoader::ParsePerformanceConfig(
-    const nlohmann::json& analysis) {
+    const nlohmann::json& analysis,
+    const std::optional<PhysicalSimulationConfig>& simulation) {
   const auto& data = analysis.at("performance");
   if (!data.is_object()) {
     throw std::invalid_argument("analysis.performance must be an object.");
@@ -804,11 +838,15 @@ PerformanceConfig ConfigLoader::ParsePerformanceConfig(
   try {
     const bool has_inline = data.contains("time_values") ||
                             data.contains("response_values");
-    const bool has_csv = data.contains("input_file") ||
-                         data.contains("time_column") ||
-                         data.contains("response_column");
-    if (has_inline && has_csv) {
-      throw std::invalid_argument("Inline and CSV data sources are mutually exclusive.");
+    // response_column is shared by the CSV and simulation sources.
+    const bool has_csv =
+        data.contains("input_file") || data.contains("time_column");
+    const bool has_simulation = data.contains("simulation_method");
+    if (has_inline + has_csv + has_simulation != 1 ||
+        (has_inline && data.contains("response_column"))) {
+      throw std::invalid_argument(
+          "Choose exactly one source: inline samples, CSV input, or "
+          "simulation_method with response_column.");
     }
     config.settling_tolerance_percent =
         ReadPositiveNumber(data, "settling_tolerance_percent");
@@ -823,6 +861,14 @@ PerformanceConfig ConfigLoader::ParsePerformanceConfig(
     if (config.response_output_file && config.metrics_output_file &&
         IsSamePath(*config.response_output_file, *config.metrics_output_file)) {
       throw std::invalid_argument("Performance output paths must be different.");
+    }
+    if (has_simulation) {
+      if (!simulation) {
+        throw std::invalid_argument(
+            "simulation_method requires a simulation block.");
+      }
+      config.simulation_source = ReadSimulationSource(data, *simulation);
+      return config;
     }
     if (has_csv) {
       config.csv_source = PerformanceCsvSource{
@@ -1015,14 +1061,7 @@ PhysicalSimulationConfig ParsePhysicalSimulation(const nlohmann::json& data) {
   }
   for (const auto& entry : methods) {
     const auto name = ReadNonemptyString(entry, "method");
-    IntegrationMethod method;
-    if (name == "euler") {
-      method = IntegrationMethod::kEuler;
-    } else if (name == "rk4") {
-      method = IntegrationMethod::kRk4;
-    } else {
-      throw std::invalid_argument("Unsupported integration method: " + name);
-    }
+    const auto method = ParseIntegrationMethod(name);
     for (const auto& previous : config.integration_methods) {
       if (previous.method == method) {
         throw std::invalid_argument("Duplicate integration method: " + name);
@@ -1051,26 +1090,28 @@ void ValidateSimulationPaths(const SimulationConfig& config,
   if (config.nyquist_design && config.nyquist_design->enabled) {
     reserved.push_back(config.nyquist_design->output_file);
   }
+  const auto reserve_output = [&reserved](const std::string& output) {
+    for (const auto& path : reserved) {
+      if (IsSamePath(output, path)) {
+        throw std::invalid_argument("Conflicting output path: " + output);
+      }
+    }
+    reserved.push_back(output);
+  };
   if (config.performance && config.performance->enabled) {
     const auto& performance = *config.performance;
     if (performance.csv_source) {
       reserved.push_back(performance.csv_source->input_file);
     }
     if (performance.response_output_file) {
-      reserved.push_back(*performance.response_output_file);
+      reserve_output(*performance.response_output_file);
     }
     if (performance.metrics_output_file) {
-      reserved.push_back(*performance.metrics_output_file);
+      reserve_output(*performance.metrics_output_file);
     }
   }
   for (const auto& run : config.simulation->integration_methods) {
-    for (const auto& path : reserved) {
-      if (IsSamePath(run.output_file, path)) {
-        throw std::invalid_argument("Conflicting simulation output_file: " +
-                                    run.output_file);
-      }
-    }
-    reserved.push_back(run.output_file);
+    reserve_output(run.output_file);
   }
 }
 
@@ -1128,7 +1169,7 @@ SimulationConfig ConfigLoader::LoadSimulationConfig(
             config.sensitivity = ParseSensitivityConfig(analysis);
         }
         if (analysis.contains("performance")) {
-            config.performance = ParsePerformanceConfig(analysis);
+            config.performance = ParsePerformanceConfig(analysis, config.simulation);
         }
     }
 
