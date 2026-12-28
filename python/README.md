@@ -130,6 +130,59 @@ branch. Phase-margin annotations use unit-magnitude crossings bracketed by the
 samples. They are estimates from the exported sweep. Use Nyquist stability
 analysis for a closed-loop stability classification.
 
+## Plot physical simulations
+
+Use [`plot_physical_simulation.py`](plotting/plot_physical_simulation.py)
+with the same JSON file and working directory as the C++ run. The plotter
+reads the simulation name, model, signal type where applicable, and each
+method's `output_file`. Rerun C++ after changing parameters so the CSVs
+match the configuration.
+
+```sh
+make -C cpp
+mkdir -p output
+./cpp/simulation configs/examples/forced_oscillator_sine.json
+python3 python/plotting/plot_physical_simulation.py \
+  --config configs/examples/forced_oscillator_sine.json --no-show
+```
+
+The example produces a [time history](../output/forced_oscillator_sine_time.png)
+and a [phase portrait](../output/forced_oscillator_sine_phase.png). Each
+state has a separate panel on a shared time axis. If both methods are
+configured, each panel overlays Euler (solid blue) and RK4 (dashed orange).
+A single configured method appears as a solid line.
+
+| Option | Behavior |
+| --- | --- |
+| `--config PATH` | Required JSON file with a top-level `simulation` object. |
+| `--time-output PATH` | Time-domain PNG. Defaults to `output/<stem>_time.png`. |
+| `--phase-output PATH` | Phase portrait PNG for two-state models. Defaults to `output/<stem>_phase.png`. Omit for scalar decay. |
+| `--no-show` | Save figures without opening interactive windows. |
+
+`<stem>` is the JSON filename without its extension. The script creates
+missing PNG directories and saves at 300 DPI. Choose distinct `.png` paths
+to keep separate runs. For example, to override both defaults for a circuit,
+run
+
+```sh
+./cpp/simulation configs/examples/rlc_circuit_step.json
+python3 python/plotting/plot_physical_simulation.py \
+  --config configs/examples/rlc_circuit_step.json \
+  --time-output output/rlc_states.png \
+  --phase-output output/rlc_current_vs_charge.png --no-show
+```
+
+| Model | Required header | Time panels | Phase portrait |
+| --- | --- | --- | --- |
+| First-order decay | `time,x` | Scalar state | None |
+| Harmonic, damped or forced oscillator | `time,x,v` | Position and velocity | Velocity versus position |
+| Series RLC | `time,q,i` | Charge and current | Current versus charge |
+
+Each CSV needs at least two rows of finite samples and strictly increasing
+times. For an overlay the two files must have identical time grids. The
+[input signal](../configs/README.md#input-signals) identifies the excitation
+in the title. All state values come directly from the exported data.
+
 ## Plot time-domain performance
 
 From the repository root, build the engine and run the inline example to
@@ -145,13 +198,31 @@ python3 python/plotting/plot_performance_analysis.py --no-show
 The plot overlays the final-sample estimate, sampled thresholds and events,
 and settling band. The figure summarizes the available measurements and
 labels unavailable ones. All geometry uses measurements exported by C++.
-The final sample estimates steady state for the supplied record.
+The final sample estimates steady state for the supplied record. Even a
+periodic, divergent or incomplete record can finish inside the displayed
+band. A plotted settling time gives no guarantee beyond the last sample.
 
 The defaults are `output/performance_response.csv`, `output/performance_metrics.csv`,
 and `output/performance_analysis.png`. Use `--response-csv`, `--metrics-csv`,
-and `--output` to change them. Both CSVs must come from the same run and
-can be exported from either inline or CSV-sourced data. Create any custom
-destination directories first.
+and `--output` to change them. Both CSVs must come from the same run.
+Create any custom destination directories first.
+
+The same plotter accepts exports from inline, CSV and
+[simulation-based performance analysis](../configs/README.md#time-domain-performance).
+For example, the following run measures the RK4 position from a step input.
+Pass the performance block's `response_output_file` and `metrics_output_file`
+to the plotter. The raw integrator files serve the physical plotter above.
+
+```sh
+./cpp/simulation configs/examples/forced_oscillator_step_performance.json
+python3 python/plotting/plot_performance_analysis.py \
+  --response-csv output/forced_oscillator_step_response.csv \
+  --metrics-csv output/forced_oscillator_step_metrics.csv \
+  --output output/forced_oscillator_step_performance.png --no-show
+```
+
+For the [RLC charge example](../configs/examples/rlc_circuit_step_performance.json),
+replace `forced_oscillator_step` with `rlc_circuit_step` in all four paths.
 
 ## Other plotting scripts
 
@@ -163,7 +234,7 @@ The script saves a PNG beside the CSV with the same base name.
 python3 python/plotting/plot_s_plane.py output/simple_pole_zero_data.csv
 ```
 
-Time-domain scripts compare Euler and fourth-order Runge–Kutta results.
+The original model-specific scripts below compare Euler and fourth-order Runge–Kutta results.
 Each requires two files in `output/`, named `<prefix>_euler.csv` and
 `<prefix>_rk4.csv`. Each saves a time history and a phase portrait.
 
