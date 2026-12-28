@@ -156,13 +156,13 @@ resonance and the frequency dependence of AC circuit responses.
 The `step` input switches to amplitude $A$ at $t_0$. Setting $A=1$ gives
 a unit step.
 
-$$
+```math
 u(t)=
 \begin{cases}
-0 & t<t_0 \\
-A & t\ge t_0.
+0, & t \lt t_0 \\
+A, & t \geq t_0
 \end{cases}
-$$
+```
 
 Step tests model abrupt changes such as a new setpoint or motor activation.
 Rise time, peak time, overshoot and settling time describe the transient
