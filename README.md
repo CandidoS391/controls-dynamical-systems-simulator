@@ -1,3 +1,6 @@
+[![License: MIT](https://img.shields.io/badge/Code-MIT-blue.svg)](LICENSE)
+[![Citation: CFF](https://img.shields.io/badge/Citation-CFF-orange.svg)](CITATION.cff)
+
 # Computational Systems and EM Toolkit
 
 This is a current work-in-process project that was started in the summer of 2026, in which using dynamical systems, Euler and RK4 Integration; the mathematics of feedback control systems - including dynamical systems, oscillators, transfer functions, etc - are simulated numerically using an Object-Oriented design language in C++ and visually displayed using Python/matplotlib.
